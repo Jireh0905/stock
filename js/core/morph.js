@@ -70,4 +70,11 @@ function patchAttributes(cur, next) {
     for (const { name, value } of [...next.attributes]) {
         if (cur.getAttribute(name) !== value) cur.setAttribute(name, value);
     }
+    // 체크칸은 사용자가 한 번 누르면 checked "속성"을 바꿔도 화면의 체크가 안 따라가요 (지금 상태는 checked "값"이라).
+    // 그래서 새 HTML의 checked 속성대로 값도 맞춰요 (예: [전체 선택], [자동으로 되돌리기]).
+    // 글자 칸(value)은 일부러 맞추지 않아요 — 치는 중인 글자를 덮어쓰지 않게.
+    if (cur.tagName === 'INPUT' && (cur.type === 'checkbox' || cur.type === 'radio')) {
+        const want = next.hasAttribute('checked');
+        if (cur.checked !== want) cur.checked = want;
+    }
 }

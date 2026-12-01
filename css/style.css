@@ -1919,3 +1919,70 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
 
 /* 저장 이름 (stockTools.portfolio) */
 .drawer-foot code, .pf-notice code { padding: 0 4px; border-radius: 4px; background: var(--surface-2); color: var(--text-2); font-size: 0.95em; word-break: break-all; }
+
+/* ---------- 포트폴리오: 지금 팔면? (portfolio/sell-view.js) ---------- */
+.pf-sell-lead { margin: -4px 0 10px; font-size: 0.75rem; line-height: 1.5; color: var(--text-3); word-break: keep-all; }
+.pf-pick { margin: 0 0 6px; padding: 0; list-style: none; }
+.pf-pick li {
+    display: grid; grid-template-columns: minmax(0, 1fr) 132px; align-items: center; gap: 8px;
+    padding: 5px 0;
+}
+.pf-pick li + li { border-top: 1px dashed var(--border); }
+.pf-pick-name { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 0.875rem; font-weight: 600; cursor: pointer; }
+.pf-pick-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-pick-name input, .pf-etf-check input { width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--primary); }
+.pf-pick li:not(.is-on) .pf-pick-name { color: var(--text-3); font-weight: 500; }
+.pf-pick-qty input { height: 38px; padding-right: 30px; font-size: 0.875rem; }
+.pf-pick-qty input:disabled { opacity: .45; }
+.pf-pick-qty .unit { font-size: 0.8125rem; }
+
+.pf-sell-result { margin-top: 10px; padding-top: 14px; border-top: 1px solid var(--border); }
+.pf-sell-result.is-up .result-amount { color: var(--up); }
+.pf-sell-result.is-down .result-amount { color: var(--down); }
+.pf-sell-result.is-up .rate-pill { color: var(--up); background: var(--up-weak); }
+.pf-sell-result.is-down .rate-pill { color: var(--down); background: var(--down-weak); }
+.pf-sell-result .result-label small { font-weight: 400; }
+.pf-sell-rows { margin-top: 12px; }
+.pf-sell-rows li, .pf-ustax li, .pf-lines li li { padding: 5px 0; font-size: 0.8125rem; }
+.pf-page .rows li small { font-size: 0.6875rem; color: var(--text-3); font-weight: 400; }
+.pf-page .rows li.tone-row-up span:last-child { color: var(--up); }
+.pf-page .rows li.tone-row-down span:last-child { color: var(--down); }
+.pf-page .rows li.pf-strong span { font-weight: 800; color: var(--text); }
+.pf-sell-lost { margin: 8px 0 0; font-size: 0.75rem; color: var(--text-3); }
+.pf-sell-lost b { color: var(--text-2); }
+
+.pf-ustax { margin-top: 14px; padding: 12px; border-radius: var(--radius-sm); background: var(--surface-2); }
+.pf-ustax h3 { margin: 0 0 6px; font-size: 0.8125rem; font-weight: 700; }
+.pf-ustax h3 small { margin-left: 4px; font-weight: 500; color: var(--text-3); }
+.pf-ustax .rows { margin: 0; }
+.pf-realized { margin: 12px 0 0; }
+.pf-realized-row { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 8px; align-items: center; }
+.pf-realized-row .segmented { margin: 0; padding: 3px; }
+.pf-realized-row .segmented button { height: 34px; font-size: 0.8125rem; }
+.pf-realized .input-wrap input { height: 42px; font-size: 0.9375rem; background: var(--surface); }
+
+.pf-hints { margin: 12px 0 0; padding: 0; list-style: none; }
+.pf-hints li {
+    margin-top: 6px; padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--primary-weak);
+    font-size: 0.8125rem; line-height: 1.5; color: var(--text-2);
+    word-break: keep-all;
+}
+.pf-hints b { color: var(--primary); }
+
+.pf-lines { margin-top: 12px; }
+.pf-lines summary { padding: 6px 0; font-size: 0.8125rem; font-weight: 600; color: var(--text-2); cursor: pointer; }
+.pf-lines > ul { margin: 0; padding: 0; list-style: none; }
+.pf-lines > ul > li { padding: 8px 0; border-top: 1px solid var(--border); }
+.pf-line-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; font-size: 0.875rem; }
+.pf-line-head span { font-size: 0.75rem; color: var(--text-3); }
+.pf-sell-settings { margin-top: 10px; }
+.pf-sell-settings .mini-btn { margin: 0 0 8px; }
+
+/* 보유 종목 펼친 칸: 국내 ETF 과세 체크 */
+.pf-etf { margin: 4px 0 8px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-2); }
+.pf-etf-check { display: flex; align-items: center; gap: 8px; font-size: 0.875rem; font-weight: 600; cursor: pointer; }
+.pf-etf-check small { font-weight: 400; color: var(--text-3); }
+.pf-etf-why { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 6px 0 0 26px; font-size: 0.75rem; color: var(--text-3); word-break: keep-all; }
+.pf-etf-why .mini-btn { margin: 0; }

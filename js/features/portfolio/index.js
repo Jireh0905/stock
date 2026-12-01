@@ -6,6 +6,8 @@
  *   calc.js ................... 원화로 합친 평가 계산 (화면과 떨어진 순수 계산)
  *   charts.js ................. 비중 도넛 · 손익 막대
  *   view.js ................... 카드 HTML
+ *   sell.js / sell-view.js .... "지금 팔면?" 매도 시뮬레이션 (수수료·거래세·과세 ETF·해외 양도세 합산)
+ *   etf-tax.js ................ 국내 ETF 과세 자동 분류 (네이버 ETF 분류 번호 + 이름)
  *   index.js .................. 화면 연결 · 시세 받기 · 자동 갱신 (이 파일)
  *
  * 시세: 국내는 네이버(core/naver.js, 모든 종목 한 번에), 미국은 트레이딩뷰(15분 지연, 한 번에).
@@ -16,10 +18,11 @@
  * 입력칸이 새로 만들어지지 않아요 (커서·키보드가 그대로).
  *
  * 화면 설정(정렬·그래프 탭)은 다른 기능의 입력값처럼 이 창에서만 기억해요 (ctx.saveInputs).
- * 1단계는 담기·고치기·빼기와 평가까지예요. 매도 시뮬레이션(수수료·세금)은 2단계에서 붙여요.
+ * 매도 시뮬레이션의 설정(수수료율·세율·올해 실현 손익)은 포트폴리오와 함께 이 기기에 저장하고,
+ * 어떤 종목을 체크했는지·수량은 화면 설정처럼 이 창에서만 기억해요.
  */
 import * as store from '../../core/portfolio-store.js';
-import { createStockSearch } from '../../core/stock-search.js';
+import { createStockSearch, loadStockList } from '../../core/stock-search.js';
 import { loadItems } from '../../core/naver.js';
 import { loadUsQuotes } from '../../core/tradingview.js';
 import { isOnline, onNetworkChange } from '../../core/network.js';
@@ -31,6 +34,10 @@ import { morph } from '../../core/morph.js';
 import { showToast } from '../../core/toast.js';
 import { evaluate, sortRows, SORTS } from './calc.js';
 import { noticeHtml, fxLineHtml, formHtml, summaryHtml, chartHtml, listHtml, emptyHtml, undoHtml, withEulReul } from './view.js';
+import { simulateSell } from './sell.js';
+import { sellHtml, settingText } from './sell-view.js';
+import { etfTaxOf } from './etf-tax.js';
+import { won, wonPrecise } from '../../core/format.js';
 
 const AUTO_REFRESH_MS = 30 * 1000;
 const UNDO_MS = 6000;
@@ -39,6 +46,8 @@ const UNDO_MS = 6000;
 const live = { loading: false, error: '', time: 0 };
 /** 이 창에서 오늘 환율을 자동으로 받아 봤는지 (한 번만) */
 let fxTried = false;
+/** 국내 ETF 분류 번호 (종목 목록에서, 코드 → 번호). 받기 전에는 null → 이름으로 짐작 */
+let etfTabs = null;
 
 /** 보유 종목 → 검색·종목 정보에서 쓰는 종목 모양 */
 const stockOf = (h) => (h.kind === 'us'
@@ -91,6 +100,7 @@ export default {
                     <div class="pf-col">
                         <div data-slot="fx"></div>
                         <div data-slot="list"></div>
+                        <div data-slot="sell"></div>
                     </div>
                 </div>
                 <div data-slot="undo"></div>
@@ -102,8 +112,16 @@ export default {
             sort: SORTS.some(s => s[0] === ctx.inputs?.sort) ? ctx.inputs.sort : 'weight',
             chartTab: ctx.inputs?.chartTab === 'pl' ? 'pl' : 'weight',
             by: ctx.inputs?.by === 'market' ? 'market' : 'stock',
+            sellOff: Array.isArray(ctx.inputs?.sellOff) ? ctx.inputs.sellOff : [],   // 체크를 끈 종목 id (새로 담은 종목은 체크된 채로)
+            sellQty: ctx.inputs?.sellQty ?? {},                                     // 매도 수량 글자 (비우면 전량)
         };
         const remember = () => ctx.saveInputs({ ...ui });
+        // 올해 실현한 해외 손익 칸 (부호는 [이익 | 손실] 버튼, 칸에는 크기만)
+        const realized0 = store.getSettings().realizedUs;
+        let realizedLoss = realized0 < 0;
+        let realizedText = realized0 ? won(Math.abs(realized0)) : '';
+        /** 국내 종목의 ETF·과세 여부 (목록의 분류 번호 + 사용자가 바꾼 값) */
+        const etfOf = (h) => etfTaxOf(h, etfTabs?.get(h.code));
 
         let picked = null;            // 담으려고 고른 종목
         let addValues = {};           // 담기 칸 글자
@@ -140,8 +158,19 @@ export default {
                 morph(slot('fx'), ev.total.usCount ? fxLineHtml(fx, getFxSource()) : '');
                 const rows = sortRows(ev.rows, ui.sort, openId ? order : null);
                 order = rows.map(r => r.h.id);
-                morph(slot('list'), listHtml(ev, { rows, sort: ui.sort, openId, formValues: editValues, formError: editError, fx }));
+                const settings = store.getSettings();
+                morph(slot('list'), listHtml(ev, { rows, sort: ui.sort, openId, formValues: editValues, formError: editError, fx, etfOf, etfRate: wonPrecise(settings.etfTax) }));
+                // 지금 팔면? (체크를 끄지 않은 종목 → 수량)
+                const pick = {};
+                for (const h of holdings) {
+                    if (ui.sellOff.includes(h.id)) continue;
+                    const q = parseNumber(ui.sellQty[h.id]);
+                    pick[h.id] = q > 0 ? q : null;
+                }
+                const res = simulateSell(ev.rows, pick, settings, etfOf, fx);
+                morph(slot('sell'), sellHtml(ev, res, { pick, qtyText: ui.sellQty, settings, realizedText, realizedLoss, rows }));
             }
+            if (!holdings.length) morph(slot('sell'), '');
             morph(slot('undo'), removed ? undoHtml(removed.item.name) : '');
         };
 
@@ -286,7 +315,27 @@ export default {
         createStockSearch(view.querySelector('[data-search]'), { kind: 'all', onPick: pick });
 
         view.addEventListener('input', (e) => {
-            const input = e.target.closest('.pf-form input[name]');
+            const t = e.target;
+            if (t.matches('[data-sell-qty]')) {
+                formatInput(t);
+                ui.sellQty = { ...ui.sellQty, [t.dataset.sellQty]: t.value };
+                remember();
+                return draw();
+            }
+            if (t.matches('[data-set]')) {
+                formatInput(t);
+                const v = parseNumber(t.value);
+                if (v >= 0) store.setSettings({ [t.dataset.set]: v });   // 저장되면 store 알림으로 다시 그려요
+                return;
+            }
+            if (t.matches('[data-realized]')) {
+                formatInput(t);
+                realizedText = t.value;
+                const v = parseNumber(t.value) || 0;
+                store.setSettings({ realizedUs: realizedLoss ? -v : v });
+                return;
+            }
+            const input = t.closest('.pf-form input[name]');
             if (!input) return;
             formatInput(input);
             const values = input.closest('[data-form="add"]') ? addValues : editValues;
@@ -300,8 +349,46 @@ export default {
             else save();
         });
 
+        // 체크칸 (팔 종목 · 과세 ETF)
+        view.addEventListener('change', (e) => {
+            const t = e.target;
+            if (t.matches('[data-sell-check]')) {
+                const id = t.dataset.sellCheck;
+                ui.sellOff = t.checked ? ui.sellOff.filter(x => x !== id) : [...ui.sellOff, id];
+                remember();
+                draw();
+            } else if (t.matches('[data-etf-tax]')) {
+                store.updateHolding(t.dataset.etfTax, { etfTax: t.checked });
+            }
+        });
+
         view.addEventListener('click', (e) => {
             const t = (sel) => e.target.closest(sel);
+            const all = t('[data-sell-all]');
+            if (all) {
+                ui.sellOff = all.dataset.sellAll === '1' ? [] : store.getHoldings().map(h => h.id);
+                remember();
+                return draw();
+            }
+            const sign = t('[data-realized-sign]');
+            if (sign) {
+                realizedLoss = sign.dataset.realizedSign === '-';
+                const v = parseNumber(realizedText) || 0;
+                return store.setSettings({ realizedUs: realizedLoss ? -v : v });
+            }
+            if (t('[data-set-reset]')) {
+                store.resetSettings();
+                realizedText = '';
+                realizedLoss = false;
+                // 이미 친 칸은 다시 그려도 글자가 안 바뀌어서 직접 넣어요
+                const d = store.getSettings();
+                view.querySelectorAll('[data-set]').forEach(i => { i.value = settingText(i.dataset.set, d[i.dataset.set]); });
+                const r = view.querySelector('[data-realized]');
+                if (r) r.value = '';
+                return showToast('수수료·세율을 처음 값으로 되돌렸어요');
+            }
+            const etfAuto = t('[data-etf-auto]');
+            if (etfAuto) return store.updateHolding(etfAuto.dataset.etfAuto, { etfTax: undefined });
             if (t('[data-add]')) return add();
             if (t('[data-cancel]')) { picked = null; return draw(); }
             if (t('[data-save]')) return save();
@@ -362,6 +449,14 @@ export default {
             const usDue = ticks % 2 === 0 && holdings.some(h => h.kind === 'us');
             if (krOpen || usDue) load({ kr: krOpen, us: usDue });
         }, AUTO_REFRESH_MS);
+
+        // 국내 ETF 분류 번호 (과세 ETF 자동 분류용). 목록은 검색과 함께 쓰는 거라 한 번만 받아요
+        if (!etfTabs) {
+            loadStockList('kr').then(list => {
+                etfTabs = new Map(list.items.filter(x => x.market === 'E').map(x => [x.code, x.etfTab]));
+                draw();
+            }).catch(() => {});
+        }
 
         // 처음: 30초 안에 받은 시세가 있으면 그대로, 아니면 새로 받기
         if (store.getHoldings().some(h => h.kind === 'us')) autoFx();

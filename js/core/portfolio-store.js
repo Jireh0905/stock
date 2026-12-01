@@ -13,9 +13,11 @@
  *     version: 1,
  *     portfolios: [{ id, name, holdings: [보유 종목] }],   ← 지금은 하나만 써요 (여러 개는 나중에 화면만 추가)
  *     quotes: { 'kr:005930': { price, prev, open, session, tradedAt, delay, time } },   ← 마지막 시세 (오프라인일 때 지난 값)
+ *     settings: { commKr, commUs, taxKr, usTax, usDeduction, etfTax, realizedUs, realizedYear },   ← 매도 시뮬레이션 설정 (바꾼 것만)
  *   }
  *   보유 종목 = { id, kind: 'kr' | 'us', code, name, market?(국내 K·Q·E), exchange?·type?·en?(미국),
- *               qty, avg (국내 원 / 미국 달러), buyFx (미국 매수 환율, null이면 기준 환율), addedAt }
+ *               qty, avg (국내 원 / 미국 달러), buyFx (미국 매수 환율, null이면 기준 환율), addedAt,
+ *               etfTax?(국내 ETF: 과세 ETF인지 사용자가 바꾼 값, 없으면 자동 — features/portfolio/etf-tax.js) }
  */
 const KEY = 'stockTools.portfolio';
 /** 저장 이름 (안내 문구에 보여줘요. 파일이 아니라 브라우저 저장소 안의 이름이에요) */
@@ -26,7 +28,7 @@ const listeners = new Set();
 /** localStorage를 쓸 수 있는지 (사생활 보호 모드·저장 막힘이면 false → 이 창에서만 기억) */
 let persistent = true;
 
-const empty = () => ({ version: VERSION, portfolios: [{ id: 'main', name: '내 포트폴리오', holdings: [] }], quotes: {} });
+const empty = () => ({ version: VERSION, portfolios: [{ id: 'main', name: '내 포트폴리오', holdings: [] }], quotes: {}, settings: {} });
 
 function load() {
     try {
@@ -35,6 +37,7 @@ function load() {
         const saved = JSON.parse(raw);
         if (saved?.version !== VERSION || !Array.isArray(saved.portfolios) || !saved.portfolios.length) return empty();
         saved.quotes ??= {};
+        saved.settings ??= {};
         return saved;
     } catch {
         persistent = false;
@@ -120,6 +123,41 @@ export function saveQuotes(fresh) {
     const next = {};
     for (const [k, v] of Object.entries({ ...state.quotes, ...fresh })) if (keep.has(k)) next[k] = v;
     state.quotes = next;
+    persist();
+}
+
+/* ---------- 매도 시뮬레이션 설정 ---------- */
+
+/** 처음 값 (%, 원). 손익 계산기와 같은 기본값이에요 (core/market.js MARKETS) */
+export const DEFAULT_SETTINGS = {
+    commKr: 0.015,        // 국내 수수료 (매수·매도 각각)
+    commUs: 0.10,         // 미국 수수료 (매수·매도 각각)
+    taxKr: 0.20,          // 국내 증권거래세 (매도금액, ETF는 0)
+    etfTax: 15.4,         // 국내 과세 ETF 매매차익 배당소득세
+    usTax: 22,            // 해외 양도소득세 (지방소득세 포함)
+    usDeduction: 2500000, // 해외 양도소득 기본 공제 (1년)
+    realizedUs: 0,        // 올해 이미 실현한 해외 손익 (원)
+};
+
+const thisYear = () => new Date().getFullYear();
+
+/** 설정 (바꾸지 않은 칸은 처음 값). 올해 실현 손익은 해가 바뀌면 0으로 */
+export function getSettings() {
+    const s = { ...DEFAULT_SETTINGS, ...state.settings };
+    if (state.settings?.realizedYear !== thisYear()) s.realizedUs = 0;
+    return s;
+}
+
+/** 설정 바꾸기 (예: { commKr: 0.01 }) */
+export function setSettings(patch) {
+    state.settings = { ...state.settings, ...patch };
+    if ('realizedUs' in patch) state.settings.realizedYear = thisYear();
+    persist();
+}
+
+/** 설정을 처음 값으로 */
+export function resetSettings() {
+    state.settings = {};
     persist();
 }
 

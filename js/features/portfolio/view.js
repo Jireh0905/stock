@@ -170,10 +170,11 @@ export function chartHtml(ev, { tab, by }) {
 
 /**
  * @param {object} ev - calc.evaluate 결과
- * @param {{ rows: Array, sort: string, openId: string | null, formValues: object, formError: string, fx: number }} opt
+ * @param {{ rows: Array, sort: string, openId: string | null, formValues: object, formError: string, fx: number, etfOf: Function, etfRate: number }} opt
  *   rows: 보여줄 순서로 정렬한 줄 (calc.sortRows)
+ *   etfOf(h): 국내 종목의 ETF·과세 여부 (etf-tax.js etfTaxOf), etfRate: 과세 ETF 세율(%)
  */
-export function listHtml(ev, { rows, sort, openId, formValues, formError, fx }) {
+export function listHtml(ev, { rows, sort, openId, formValues, formError, fx, etfOf, etfRate }) {
     return `
         <section class="card pf-list">
             <div class="pf-card-head">
@@ -182,11 +183,11 @@ export function listHtml(ev, { rows, sort, openId, formValues, formError, fx }) 
                     ${SORTS.map(([k, label]) => `<button type="button" data-sort="${k}" aria-pressed="${k === sort}">${label}</button>`).join('')}
                 </div>
             </div>
-            <ul class="pf-items">${rows.map(r => itemHtml(r, r.h.id === openId, formValues, formError, fx)).join('')}</ul>
+            <ul class="pf-items">${rows.map(r => itemHtml(r, r.h.id === openId, formValues, formError, fx, etfOf, etfRate)).join('')}</ul>
         </section>`;
 }
 
-function itemHtml(r, open, formValues, formError, fx) {
+function itemHtml(r, open, formValues, formError, fx, etfOf, etfRate) {
     const h = r.h;
     const today = r.noQuote ? '<span class="pf-noquote">시세 없음</span>'
         : `<span class="tone-${tone(r.price - r.prev)}">${pct(r.todayRate)}</span>`;
@@ -207,12 +208,31 @@ function itemHtml(r, open, formValues, formError, fx) {
                     <span class="pf-weight">비중 ${r.weight.toFixed(1)}%</span>
                 </span>
             </button>
-            ${open ? detailHtml(r, formValues, formError, fx) : ''}
+            ${open ? detailHtml(r, formValues, formError, fx, r.us ? null : etfOf(h), etfRate) : ''}
         </li>`;
 }
 
-/** 펼친 칸: (미국) 달러 기준·환차익 나누기 + 고치기 입력칸 + 종목 정보 */
-function detailHtml(r, formValues, formError, fx) {
+/**
+ * 국내 ETF 과세 체크칸: 자동 분류 이유를 보여주고, 바꾸면 "직접 바꿈 · 자동으로 되돌리기"
+ * @param {{ etf, taxable, reason, manual, autoTaxable }} info - etf-tax.js etfTaxOf
+ */
+function etfTaxHtml(h, info, etfRate) {
+    if (!info?.etf) return '';
+    const auto = `자동: ${info.reason} → ${info.autoTaxable ? '과세' : '비과세'}`;
+    return `
+        <div class="pf-etf">
+            <label class="pf-etf-check">
+                <input type="checkbox" data-etf-tax="${h.id}" ${info.taxable ? 'checked' : ''}>
+                <span>매매차익 ${etfRate}% 과세 ETF <small>(지금 팔면?에 반영)</small></span>
+            </label>
+            <p class="pf-etf-why">${info.manual
+                ? `직접 바꿈 (${auto}) <button type="button" class="mini-btn" data-etf-auto="${h.id}">자동으로 되돌리기</button>`
+                : `${auto}. 맞지 않으면 체크를 바꿔 주세요.`}</p>
+        </div>`;
+}
+
+/** 펼친 칸: (미국) 달러 기준·환차익 나누기 / (국내 ETF) 과세 체크칸 + 고치기 입력칸 + 종목 정보 */
+function detailHtml(r, formValues, formError, fx, etfInfo, etfRate) {
     const h = r.h;
     const usRows = r.us ? `
         <ul class="rows rows-tight pf-detail-rows">
@@ -225,6 +245,7 @@ function detailHtml(r, formValues, formError, fx) {
     return `
         <div class="pf-detail">
             ${usRows}
+            ${etfTaxHtml(h, etfInfo, etfRate)}
             ${formHtml(h, formValues, { mode: 'edit', fx, error: formError })}
             <button type="button" class="pf-link" data-open-stock="${h.id}">${escapeHtml(h.name)} 종목 정보 보기 →</button>
         </div>`;

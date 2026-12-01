@@ -11,8 +11,10 @@
   - 네이버 증권 시세 (시가총액 순서를 정하려고)      polling.finance.naver.com
 
 만드는 모양 (용량을 줄이려고 배열로)
-  { "updated": "2026-11-13", "items": [["005930", "삼성전자", "K"], ...] }
+  { "updated": "2026-11-13", "items": [["005930", "삼성전자", "K"], ["069500", "KODEX 200", "E", 1], ...] }
   시장: K = 코스피, Q = 코스닥, E = ETF.  시가총액이 큰 순서로 적어요.
+  ETF는 네번째 칸에 네이버 ETF 분류 번호(etfTabCode)를 적어요. 포트폴리오가 과세 ETF를 나눌 때 써요 (js/features/portfolio/etf-tax.js).
+    1 국내 시장지수 · 2 국내 업종/테마 · 3 국내 파생 · 4 해외 주식 · 5 원자재 · 6 채권 · 7 기타
 
 미국 종목 (data/us-stocks.json)
   - 네이버 해외주식 목록 (나스닥·NYSE·AMEX, 한글 이름)   api.stock.naver.com
@@ -73,7 +75,8 @@ def kind_list(market_type, mark):
 
 def etf_list():
     data = json.loads(decode(get(ETF)))
-    return [[e['itemcode'], e['itemname'].strip(), 'E'] for e in data['result']['etfItemList']]
+    # 네번째 칸: 네이버 ETF 분류 번호 (모르면 0)
+    return [[e['itemcode'], e['itemname'].strip(), 'E', int(e.get('etfTabCode') or 0)] for e in data['result']['etfItemList']]
 
 
 def market_caps(codes):

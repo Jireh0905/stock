@@ -3,7 +3,7 @@
  *
  * 종목 목록은 tools/update-stocks.py로 만든 파일이에요. 같은 사이트의 파일이라 CORS 문제가 없고,
  * 처음 검색할 때 한 번만 받아서 기억해요.
- *   국내 'kr': data/stocks.json      ["005930", "삼성전자", "K"]
+ *   국내 'kr': data/stocks.json      ["005930", "삼성전자", "K"]  (ETF는 ["069500", "KODEX 200", "E", 1] — 네번째는 네이버 ETF 분류 번호)
  *   미국 'us': data/us-stocks.json   ["AAPL", "애플", "Apple Inc.", "NASDAQ", "S"]  (한글·영문 이름 둘 다로 찾아요)
  * 미국은 목록에 없으면 트레이딩뷰에서 코드·영문 이름으로 한 번 더 찾아요.
  *
@@ -24,7 +24,7 @@ const LISTS = {
         file: 'data/stocks.json',
         label: '코스피·코스닥·ETF',
         // 파일 순서 = 시가총액 큰 순서 (tools/update-stocks.py) → 같은 순위면 큰 회사가 먼저
-        item: ([code, name, market], order) => ({ kind: 'kr', code, name, market, order, key: normalize(name), keyEn: '' }),
+        item: ([code, name, market, etfTab = 0], order) => ({ kind: 'kr', code, name, market, etfTab, order, key: normalize(name), keyEn: '' }),
     },
     us: {
         file: 'data/us-stocks.json',
