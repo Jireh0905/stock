@@ -74,6 +74,9 @@ export function getFx() {
     return state.fx?.rate > 0 ? state.fx.rate : 1300;
 }
 
+/** 기준 환율을 한 번이라도 정했는지 (false면 처음 값 1,300원 그대로 → 포트폴리오가 오늘 환율을 받아 와요) */
+export const hasFx = () => state.fx?.rate > 0;
+
 /** 기준 환율이 어디서 왔는지: { date: '2026-11-12' } (오늘 환율 불러오기) 또는 null (직접 입력) */
 export function getFxSource() {
     return state.fx?.date ? { date: state.fx.date } : null;

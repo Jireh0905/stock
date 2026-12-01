@@ -114,6 +114,22 @@ export async function loadUsQuote(stock) {
     };
 }
 
+/**
+ * 미국 종목 여러 개의 가격만 한 번에 (포트폴리오용)
+ * @param {Array<{ code: string, exchange: string }>} stocks
+ * @returns {Promise<Map<string, { price, prev, change, rate, delay, time }>>} 코드 → 시세 (못 받은 종목은 빠져요)
+ */
+export async function loadUsQuotes(stocks) {
+    if (!stocks.length) return new Map();
+    const rows = await scan(stocks.map(s => `${s.exchange}:${s.code}`), ['close', 'change', 'change_abs', 'update_mode']);
+    const out = new Map();
+    for (const s of stocks) {
+        const q = quoteOf(rows.get(`${s.exchange}:${s.code}`));
+        if (q) out.set(s.code, { price: q.value, prev: q.prev, change: q.change, rate: q.rate, delay: q.delay, time: Date.now() });
+    }
+    return out;
+}
+
 /** 트레이딩뷰 지급 주기 → 1년에 몇 번 */
 const FREQ_N = { Monthly: 12, Quarterly: 4, 'Semi-Annual': 2, 'Semi-annual': 2, Annual: 1, Annually: 1 };
 

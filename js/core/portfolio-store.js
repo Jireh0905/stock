@@ -1,0 +1,146 @@
+/**
+ * portfolio-store.js — 포트폴리오 저장 (이 기기의 브라우저에 계속 남아요)
+ *
+ * 다른 기능의 입력값·기록은 sessionStorage라 창을 닫으면 사라지지만(core/session.js),
+ * 포트폴리오는 며칠·몇 달 두고 보는 거라 localStorage에 저장해요.
+ *   - 이 기기(이 브라우저)에만 저장돼요. 서버로 보내지 않아요.
+ *   - 지우려면 메뉴 → "기기 저장 데이터 삭제" (clearAll)
+ *   - 브라우저가 저장을 막으면(사생활 보호 모드 등) 이 창에서만 기억하고, 화면에 그 사실을 알려요 (isPersistent).
+ * MFC로 치면 레지스트리·ini 파일에 저장하는 것과 비슷해요. 다만 PC 전체가 아니라 이 브라우저·이 사이트 몫이에요.
+ *
+ * 저장 모양 (version이 바뀌면 load에서 옮겨 적어요)
+ *   {
+ *     version: 1,
+ *     portfolios: [{ id, name, holdings: [보유 종목] }],   ← 지금은 하나만 써요 (여러 개는 나중에 화면만 추가)
+ *     quotes: { 'kr:005930': { price, prev, open, session, tradedAt, delay, time } },   ← 마지막 시세 (오프라인일 때 지난 값)
+ *   }
+ *   보유 종목 = { id, kind: 'kr' | 'us', code, name, market?(국내 K·Q·E), exchange?·type?·en?(미국),
+ *               qty, avg (국내 원 / 미국 달러), buyFx (미국 매수 환율, null이면 기준 환율), addedAt }
+ */
+const KEY = 'stockTools.portfolio';
+/** 저장 이름 (안내 문구에 보여줘요. 파일이 아니라 브라우저 저장소 안의 이름이에요) */
+export const STORE_NAME = KEY;
+const VERSION = 1;
+const listeners = new Set();
+
+/** localStorage를 쓸 수 있는지 (사생활 보호 모드·저장 막힘이면 false → 이 창에서만 기억) */
+let persistent = true;
+
+const empty = () => ({ version: VERSION, portfolios: [{ id: 'main', name: '내 포트폴리오', holdings: [] }], quotes: {} });
+
+function load() {
+    try {
+        const raw = localStorage.getItem(KEY);
+        if (!raw) return empty();
+        const saved = JSON.parse(raw);
+        if (saved?.version !== VERSION || !Array.isArray(saved.portfolios) || !saved.portfolios.length) return empty();
+        saved.quotes ??= {};
+        return saved;
+    } catch {
+        persistent = false;
+        return empty();
+    }
+}
+
+let state = load();
+
+function persist() {
+    try {
+        // 아무것도 안 담았으면 기기에 남기지 않아요 (빈 칸을 만들어 두지 않게)
+        if (!hasData()) localStorage.removeItem(KEY);
+        else localStorage.setItem(KEY, JSON.stringify(state));
+        persistent = true;
+    } catch {
+        persistent = false;   // 저장 공간이 꽉 찼거나 막혀 있어요 → 이 창에서만 기억
+    }
+    listeners.forEach(fn => fn());
+}
+
+/** 바뀔 때마다 알려줘요. @returns 그만 듣기 함수 */
+export function subscribe(fn) {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+}
+
+/** 기기에 저장되고 있는지 (false면 창을 닫으면 사라져요) */
+export const isPersistent = () => persistent;
+
+const main = () => state.portfolios[0];
+
+/** 지금 포트폴리오의 보유 종목 (복사본이 아니라서 바꾸지 말고 아래 함수를 쓰세요) */
+export const getHoldings = () => main().holdings;
+
+/** 같은 종목 찾기 (국내·미국 + 코드) */
+export const findHolding = (kind, code) => main().holdings.find(h => h.kind === kind && h.code === code) ?? null;
+
+const newId = () => `h${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+/** 담기 @returns 담은 종목 */
+export function addHolding(h) {
+    const item = { ...h, id: newId(), addedAt: Date.now() };
+    main().holdings.push(item);
+    persist();
+    return item;
+}
+
+/** 고치기 (평단·수량·매수 환율) */
+export function updateHolding(id, patch) {
+    const h = main().holdings.find(x => x.id === id);
+    if (!h) return;
+    Object.assign(h, patch);
+    persist();
+}
+
+/** 빼기 @returns { item, index } (되돌리기용) 또는 null */
+export function removeHolding(id) {
+    const list = main().holdings;
+    const index = list.findIndex(x => x.id === id);
+    if (index < 0) return null;
+    const [item] = list.splice(index, 1);
+    persist();
+    return { item, index };
+}
+
+/** 뺀 종목 되돌리기 (원래 자리로) */
+export function restoreHolding({ item, index }) {
+    const list = main().holdings;
+    if (list.some(x => x.id === item.id)) return;
+    list.splice(Math.min(index, list.length), 0, item);
+    persist();
+}
+
+/* ---------- 마지막 시세 ---------- */
+
+export const quoteKey = (kind, code) => `${kind}:${code}`;
+export const getQuotes = () => state.quotes;
+
+/** 받은 시세를 합쳐 저장 (담겨 있지 않은 종목의 시세는 지워요) */
+export function saveQuotes(fresh) {
+    const keep = new Set(main().holdings.map(h => quoteKey(h.kind, h.code)));
+    const next = {};
+    for (const [k, v] of Object.entries({ ...state.quotes, ...fresh })) if (keep.has(k)) next[k] = v;
+    state.quotes = next;
+    persist();
+}
+
+/* ---------- 기기 저장 데이터 ---------- */
+
+/** 기기에 남길 게 있는지 (보유 종목이 하나라도 있으면) */
+export const hasData = () => state.portfolios.some(p => p.holdings.length > 0);
+
+/** 보유 종목 수 (삭제 확인창 문구용) */
+export const holdingCount = () => state.portfolios.reduce((n, p) => n + p.holdings.length, 0);
+
+/** 이 기기에 저장한 포트폴리오를 모두 지워요 (메뉴 → 기기 저장 데이터 삭제) */
+export function clearAll() {
+    state = empty();
+    try { localStorage.removeItem(KEY); } catch { /* 막혀 있으면 지울 것도 없어요 */ }
+    listeners.forEach(fn => fn());
+}
+
+// 다른 탭에서 바꾸면 이 탭도 따라가요 (같은 사이트를 두 탭에 열어 둔 경우)
+window.addEventListener('storage', (e) => {
+    if (e.key !== KEY && e.key !== null) return;
+    state = load();
+    listeners.forEach(fn => fn());
+});

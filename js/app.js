@@ -20,6 +20,7 @@ import { setupDrawer, renderNav, closeDrawer } from './shell/drawer.js';
 import { setupHistorySheet, renderHistory, closeSheet } from './shell/history-sheet.js';
 import * as session from './core/session.js';
 import { showToast } from './core/toast.js';
+import { askConfirm } from './core/confirm-dialog.js';
 import { renderMarketBar, MARKETS, isGlobal, useRate } from './core/market.js';
 import { setupMoneyInputs } from './core/money-input.js';
 import { renderStockBar } from './core/stock-bar.js';
@@ -288,11 +289,12 @@ function refreshHistory() {
 }
 
 /** "전체 삭제": 지금 보이는 범위만 지워요 */
-function clearVisibleRecords() {
+async function clearVisibleRecords() {
     const ids = scopeFeatureIds();
     const count = session.getRecords(ids).length;
     const what = historyScope === 'group' ? `${current.group} 기록` : `${current.name} 기록`;
-    if (confirm(`${what} ${count}개를 모두 지울까요?`)) session.clearRecords(ids);
+    // 앱 안 확인창 (브라우저 confirm()은 일부 환경에서 뜨지 않고 바로 "취소"가 돼요)
+    if (await askConfirm({ title: `${what} ${count}개를 모두 지울까요?`, ok: '모두 지우기', danger: true })) session.clearRecords(ids);
 }
 
 /* ---------- 인터넷 연결 표시 ---------- */
@@ -353,6 +355,10 @@ setupDrawer({
         session.resetAll();
         render();
         showToast('모두 초기화했어요');
+    },
+    onDeviceClear: () => {
+        render();
+        showToast('기기 저장 데이터를 지웠어요');
     },
 });
 setupHistorySheet({ onClear: clearVisibleRecords });

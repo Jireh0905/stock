@@ -1682,3 +1682,240 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
     .market-bar { max-width: 920px; }
     .market-bar .segmented, .market-bar .fx-line { max-width: calc(50% - 10px); }
 }
+
+/* =========================================================
+ * 포트폴리오 (js/features/portfolio)
+ * ========================================================= */
+.c11 { background: #e6fcf5; color: #0ca678; }
+:root {
+    /* 비중 도넛 조각 색 (큰 순서대로) */
+    --pf-0: #4c6ef5; --pf-1: #20c997; --pf-2: #fab005; --pf-3: #e64980; --pf-4: #7950f2; --pf-5: #15aabf;
+    --pf-other: #adb5bd;
+}
+@media (prefers-color-scheme: dark) {
+    .c11 { background: #12302a; color: #38d9a9; }
+    :root {
+        --pf-0: #748ffc; --pf-1: #38d9a9; --pf-2: #ffd43b; --pf-3: #f06595; --pf-4: #9775fa; --pf-5: #3bc9db;
+        --pf-other: #5c636a;
+    }
+}
+
+/* 메뉴 아래: 기기 저장 데이터 */
+.drawer-foot p.drawer-device { margin: 14px 0 8px; }
+.danger-btn { color: var(--up); }
+.danger-btn:disabled { opacity: .45; cursor: default; }
+.danger-btn:disabled:hover { background: transparent; }
+
+/* 국내·미국 함께 찾을 때 꼬리표 (core/stock-search.js의 kind 'all') */
+.ss-tag {
+    display: inline-block;
+    margin-right: 5px;
+    padding: 0 5px;
+    border-radius: 5px;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    line-height: 1.5;
+    vertical-align: 1px;
+}
+.ss-tag.is-kr { background: var(--primary-weak); color: var(--primary); }
+.ss-tag.is-us { background: #e6fcf5; color: #0ca678; }
+@media (prefers-color-scheme: dark) { .ss-tag.is-us { background: #12302a; color: #38d9a9; } }
+
+.pf-page { max-width: 480px; margin: 0 auto; }
+.pf-page .tone-up { color: var(--up); }
+.pf-page .tone-down { color: var(--down); }
+.pf-page .tone-flat { color: var(--text-2); }
+.pf-add .card-title { margin-bottom: 8px; }
+.pf-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.pf-card-head .card-title { margin: 0; }
+
+.pf-notice {
+    margin: 0 4px 14px;
+    font-size: 0.75rem;
+    line-height: 1.55;
+    color: var(--text-3);
+    word-break: keep-all;
+}
+.pf-notice.is-warn { color: var(--up); }
+.pf-fx {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
+    margin: 0 4px 12px;
+    font-size: 0.8125rem;
+    color: var(--text-2);
+}
+.pf-fx small { color: var(--text-3); }
+.pf-fx .mini-btn { margin-left: 0; }
+
+/* 담기·고치기 칸 */
+.pf-form { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.pf-detail .pf-form { margin-top: 8px; }
+.pf-form-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; margin-bottom: 12px; font-size: 1rem; }
+.pf-form .input-wrap input { height: 46px; font-size: 1rem; }
+.pf-form .field { margin-bottom: 10px; }
+.pf-form-btns { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; margin-top: 4px; }
+.pf-form-btns .ghost-btn, .pf-form-btns .save-btn { height: 44px; margin: 0; }
+.pf-remove { color: var(--up); }
+.pf-error { margin: 0 0 8px; font-size: 0.8125rem; color: var(--up); }
+
+/* 요약 */
+.pf-summary .rate-pill { margin-top: 2px; }
+.pf-sum-rows { margin-top: 14px; }
+.pf-sum-rows li { padding: 6px 0; font-size: 0.875rem; }
+.pf-foot-note { margin: 4px 0 0; font-size: 0.6875rem; color: var(--text-3); }
+
+/* 그래프 */
+.pf-tabs { width: 128px; margin: 0; padding: 3px; }
+.pf-tabs button, .pf-by button { height: 30px; font-size: 0.8125rem; }
+.pf-by { margin-bottom: 14px; padding: 3px; }
+.pf-donut { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 14px 20px; }
+.pf-donut-fig { position: relative; width: 160px; height: 160px; flex-shrink: 0; }
+.pf-donut-fig svg { display: block; width: 160px; height: 160px; }
+.pf-donut-fig circle { fill: none; stroke-width: 16; }
+.pf-donut-track { stroke: var(--surface-2); }
+.pf-donut-center {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 0 34px;
+    text-align: center;
+    pointer-events: none;
+}
+.pf-donut-center b { font-size: 1.25rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.pf-donut-center small {
+    max-width: 100%;
+    font-size: 0.6875rem; color: var(--text-3);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pf-legend { flex: 1 1 200px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.pf-legend li {
+    display: grid; grid-template-columns: 10px minmax(0, 1fr) auto auto; align-items: center; gap: 8px;
+    padding: 5px 0;
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+}
+.pf-legend li + li { border-top: 1px solid var(--border); }
+.pf-legend i { width: 10px; height: 10px; border-radius: 3px; }
+.pf-lg-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.pf-lg-pct { font-weight: 700; }
+.pf-lg-amt { min-width: 64px; text-align: right; font-size: 0.75rem; color: var(--text-3); }
+
+.pf-bars { margin: 0; padding: 0; list-style: none; }
+.pf-bars li {
+    display: grid; grid-template-columns: minmax(0, 6.5em) minmax(0, 1fr) auto; align-items: center; gap: 8px;
+    padding: 6px 0;
+    font-size: 0.8125rem;
+}
+.pf-bar-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-bar-track { height: 10px; border-radius: 5px; background: var(--surface-2); overflow: hidden; }
+.pf-bar-track i { display: block; height: 100%; border-radius: 5px; background: var(--text-3); }
+.pf-bar-track i.tone-up { background: var(--up); }
+.pf-bar-track i.tone-down { background: var(--down); }
+.pf-bar-val { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pf-bar-val small { display: block; font-size: 0.6875rem; font-weight: 500; }
+
+/* 보유 종목 목록 */
+.pf-list { padding-bottom: 6px; }
+.pf-sort { display: flex; gap: 4px; }
+.pf-sort button {
+    padding: 3px 8px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-3);
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+.pf-sort button[aria-pressed="true"] { border-color: var(--primary); background: var(--primary-weak); color: var(--primary); }
+.pf-items { margin: 0 -4px; padding: 0; list-style: none; }
+.pf-item + .pf-item { border-top: 1px solid var(--border); }
+.pf-row {
+    display: flex; justify-content: space-between; gap: 10px;
+    width: 100%;
+    padding: 12px 4px;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.pf-row:hover { background: var(--surface-2); border-radius: 10px; }
+.pf-row-l, .pf-row-r { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.pf-row-r { align-items: flex-end; text-align: right; flex-shrink: 0; }
+.pf-name { font-size: 0.9375rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-meta { font-size: 0.75rem; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.pf-value { font-size: 0.9375rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.pf-value small { display: block; font-size: 0.6875rem; font-weight: 500; color: var(--text-3); }
+.pf-pl { font-size: 0.8125rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pf-weight { font-size: 0.6875rem; color: var(--text-3); }
+.pf-noquote { color: var(--up); }
+.pf-detail { padding: 0 4px 14px; }
+.pf-detail-rows li { padding: 5px 0; font-size: 0.8125rem; }
+.pf-link {
+    display: block;
+    margin: 10px auto 0;
+    padding: 4px 8px;
+    border: 0;
+    background: none;
+    color: var(--primary);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+/* 빈 화면 · 되돌리기 */
+.pf-empty { text-align: center; font-size: 0.875rem; color: var(--text-2); line-height: 1.6; word-break: keep-all; }
+.pf-empty p { margin: 4px 0; }
+.pf-empty-icon { font-size: 2rem; }
+.pf-undo {
+    position: sticky; bottom: 16px; z-index: 6;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    max-width: 480px;
+    margin: 12px auto 0;
+    padding: 10px 12px 10px 16px;
+    border-radius: 12px;
+    background: var(--text);
+    color: var(--surface);
+    font-size: 0.875rem;
+    box-shadow: 0 4px 16px rgba(0,0,0,.18);
+}
+.pf-undo .mini-btn { margin: 0; }
+
+/* 넓을 때: 왼쪽(요약·그래프) + 오른쪽(보유 종목) */
+@container (min-width: 760px) {
+    .pf-page { max-width: 920px; }
+    .pf-add { max-width: calc(50% - 10px); }
+    .pf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; align-items: start; }
+    .pf-col { min-width: 0; }
+}
+
+/* ---------- 앱 안 확인창 (core/confirm-dialog.js) ---------- */
+.confirm-dlg {
+    width: min(340px, calc(100vw - 40px));
+    padding: 22px 20px 16px;
+    border: 0;
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 12px 40px rgba(0,0,0,.25);
+}
+.confirm-dlg::backdrop { background: rgba(0,0,0,.45); }
+.confirm-dlg h2 { margin: 0 0 8px; font-size: 1.0625rem; font-weight: 800; word-break: keep-all; }
+.confirm-dlg p { margin: 0; font-size: 0.875rem; line-height: 1.55; color: var(--text-2); white-space: pre-line; word-break: keep-all; }
+.confirm-dlg p:empty { display: none; }
+.confirm-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 18px; }
+.confirm-btns .ghost-btn { height: 44px; }
+.confirm-ok {
+    height: 44px;
+    border: 0;
+    border-radius: 12px;
+    background: var(--primary);
+    color: #fff;
+    font-size: 0.875rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+.confirm-ok.is-danger { background: var(--up); }
+
+/* 저장 이름 (stockTools.portfolio) */
+.drawer-foot code, .pf-notice code { padding: 0 4px; border-radius: 4px; background: var(--surface-2); color: var(--text-2); font-size: 0.95em; word-break: break-all; }

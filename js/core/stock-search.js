@@ -8,7 +8,8 @@
  * 미국은 목록에 없으면 트레이딩뷰에서 코드·영문 이름으로 한 번 더 찾아요.
  *
  * 사용법
- *   createStockSearch(container, { kind: 'kr' | 'us', onPick(stock) {...} })
+ *   createStockSearch(container, { kind: 'kr' | 'us' | 'all', onPick(stock) {...} })
+ *   'all'은 국내·미국 목록을 함께 찾아요 (포트폴리오). 결과마다 "국내/미국" 꼬리표가 붙어요.
  *   국내 stock = { kind: 'kr', code: '005930', name: '삼성전자', market: 'K' }   (K 코스피, Q 코스닥, E ETF)
  *   미국 stock = { kind: 'us', code: 'AAPL', name: '애플', en: 'Apple Inc.', exchange: 'NASDAQ', type: 'S' }   (S 주식, E ETF)
  */
@@ -67,6 +68,11 @@ const normalize = (s) => s.replace(/\s+/g, '').toLowerCase();
  * @returns {Array} 최대 20개
  */
 export function searchStocks(list, query) {
+    return scoreStocks(list, query).slice(0, LIMIT).map(([, s]) => s);
+}
+
+/** 검색 순위를 붙여서: [[순위, 종목], ...] (순위 작을수록 위) */
+function scoreStocks(list, query) {
     const q = normalize(query);
     if (!q) return [];
     const upper = q.toUpperCase();
@@ -81,8 +87,28 @@ export function searchStocks(list, query) {
         if (rank >= 0) scored.push([rank, s]);
     }
     scored.sort((a, b) => a[0] - b[0] || a[1].order - b[1].order);
+    return scored;
+}
+
+/**
+ * 국내·미국 목록을 함께 찾아요. 같은 순위면 한글로 찾을 땐 국내 먼저, 영문·코드로 찾을 땐 미국 먼저.
+ * 한쪽 목록을 못 받아도 다른 쪽 결과는 보여줘요 (둘 다 실패하면 오류).
+ */
+async function searchBoth(query) {
+    const [kr, us] = await Promise.allSettled([loadStockList('kr'), loadStockList('us')]);
+    if (kr.status === 'rejected' && us.status === 'rejected') throw kr.reason;
+    const hangul = /[가-힣ㄱ-ㅎ]/.test(query);
+    const first = (s) => ((s.kind === 'kr') === hangul ? 0 : 1);
+    const scored = [
+        ...(kr.status === 'fulfilled' ? scoreStocks(kr.value, query) : []),
+        ...(us.status === 'fulfilled' ? scoreStocks(us.value, query) : []),
+    ];
+    scored.sort((a, b) => a[0] - b[0] || first(a[1]) - first(b[1]) || a[1].order - b[1].order);
     return scored.slice(0, LIMIT).map(([, s]) => s);
 }
+
+/** 'all' 검색 결과 꼬리표 */
+const kindTag = (s) => (s.kind === 'us' ? '미국' : '국내');
 
 /** HTML에 넣을 글자 (종목 이름의 & < > 가 태그로 읽히지 않게) */
 export const escapeHtml = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -104,7 +130,8 @@ function highlight(name, query) {
  * @returns {{ input: HTMLInputElement, clear: () => void }}
  */
 export function createStockSearch(container, { kind = 'kr', onPick, autofocus = false, placeholder }) {
-    placeholder ??= kind === 'us' ? '종목 이름이나 코드 (예: 애플, AAPL)' : '종목 이름이나 코드 (예: 삼성전자)';
+    placeholder ??= { us: '종목 이름이나 코드 (예: 애플, AAPL)', all: '국내·미국 종목 이름이나 코드 (예: 삼성전자, 애플)' }[kind]
+        ?? '종목 이름이나 코드 (예: 삼성전자)';
     container.innerHTML = `
         <div class="ss">
             <span class="input-wrap ss-input">
@@ -124,7 +151,7 @@ export function createStockSearch(container, { kind = 'kr', onPick, autofocus = 
     const itemHtml = (s, i, query) => `
         <li role="option" id="ss-opt-${i}" class="ss-item" data-index="${i}" aria-selected="${i === active}">
             <span class="ss-name">${highlight(s.name, query)}</span>
-            <span class="ss-meta">${s.code} · ${escapeHtml(marketLabel(s))}</span>
+            <span class="ss-meta">${kind === 'all' ? `<span class="ss-tag is-${s.kind ?? 'kr'}">${kindTag(s)}</span>` : ''}${s.code} · ${escapeHtml(marketLabel(s))}</span>
         </li>`;
 
     function render(items, query, title) {
@@ -157,15 +184,14 @@ export function createStockSearch(container, { kind = 'kr', onPick, autofocus = 
         const query = input.value;
         if (!query.trim()) {
             // 최근 본 종목도 국내·미국 따로 (예전 기록은 kind가 없으면 국내)
-            render(getRecentStocks().filter(s => (s.kind ?? 'kr') === kind), '', '최근 본 종목');
+            render(getRecentStocks().filter(s => kind === 'all' || (s.kind ?? 'kr') === kind), '', '최근 본 종목');
             return;
         }
         try {
-            const list = await loadStockList(kind);
+            let found = kind === 'all' ? await searchBoth(query) : searchStocks(await loadStockList(kind), query);
             if (stale(query)) return;   // 기다리는 동안 글자가 바뀌었거나 검색칸을 벗어났으면 버려요
-            let found = searchStocks(list, query);
             // 미국: 목록에 없으면 트레이딩뷰에서 한 번 더 (코드·영문만)
-            if (!found.length && kind === 'us') {
+            if (!found.length && kind !== 'kr') {
                 listEl.innerHTML = '<li class="ss-empty">목록에 없어서 트레이딩뷰에서 찾는 중…</li>';
                 found = (await searchUs(query).catch(() => [])).map(s => ({ ...s, kind: 'us' }));
                 if (stale(query)) return;
@@ -225,9 +251,14 @@ export function createStockSearch(container, { kind = 'kr', onPick, autofocus = 
     });
 
     // 목록 기준일 (목록을 미리 받아서 보여줘요. 실패해도 검색할 때 다시 시도)
-    loadStockList(kind).then(list => {
-        foot.textContent = `목록 기준 ${+list.updated.slice(5, 7)}/${+list.updated.slice(8, 10)} · ${list.items.length.toLocaleString('ko-KR')}개 (${LISTS[kind].label})`;
-    }).catch(() => {});
+    const footOf = (list, label) => `목록 기준 ${+list.updated.slice(5, 7)}/${+list.updated.slice(8, 10)} · ${list.items.length.toLocaleString('ko-KR')}개 (${label})`;
+    if (kind === 'all') {
+        Promise.all([loadStockList('kr'), loadStockList('us')]).then(([kr, us]) => {
+            foot.textContent = `${footOf(kr, '국내')} · ${us.items.length.toLocaleString('ko-KR')}개 (미국)`;
+        }).catch(() => {});
+    } else {
+        loadStockList(kind).then(list => { foot.textContent = footOf(list, LISTS[kind].label); }).catch(() => {});
+    }
 
     if (autofocus) {
         input.focus();

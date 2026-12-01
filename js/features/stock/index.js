@@ -228,6 +228,11 @@ export default {
     records: false,
     markets: true,   // 맨 위 [국내 | 해외] (계산기와 같은 선택, 입력값도 시장마다 따로)
 
+    /** 다른 기능(포트폴리오)이 종목을 넘겨줄 때: 그 종목을 고른 상태로 열어요 */
+    receive(inputs, payload) {
+        return { ...inputs, stock: payload.stock };
+    },
+
     mount(view, ctx) {
         view.innerHTML = `
             <div class="st-page">

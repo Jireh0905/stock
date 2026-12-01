@@ -20,6 +20,8 @@ const PATHS = {
     market: '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
     // 종목 정보: 돋보기 안의 오르는 선
     stock: '<circle cx="10.5" cy="10.5" r="7"/><path d="M21 21l-5.5-5.5"/><path d="M7 12.5l2.2-2.2 1.8 1.6 3-3.4"/>',
+    // 포트폴리오: 조각이 나뉜 원 (비중 도넛)
+    portfolio: '<path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/>',
     menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
 };
 

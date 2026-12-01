@@ -6,6 +6,8 @@
  * 이 차이는 CSS(@media)가 처리하고, 이 파일은 열기/닫기와 목록 그리기만 해요.
  */
 import { icon } from '../core/icons.js';
+import * as portfolio from '../core/portfolio-store.js';
+import { askConfirm } from '../core/confirm-dialog.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -17,19 +19,49 @@ export function closeDrawer() {
     document.body.classList.remove('drawer-open');
 }
 
+/** "기기 저장 데이터 삭제" 버튼: 지울 게 없으면 흐리게 */
+function refreshDeviceBtn() {
+    const btn = $('deviceClearBtn');
+    btn.disabled = !portfolio.hasData();
+    btn.title = btn.disabled ? '이 기기에 저장된 데이터가 없어요' : '';
+}
+
 /**
  * 메뉴 버튼·배경·Esc 키·초기화 버튼을 연결해요. 처음에 한 번만 호출.
- * @param {{ onReset: () => void }} handlers - "지금 모두 초기화"를 확인했을 때 할 일
+ * @param {{ onReset: () => void, onDeviceClear: () => void }} handlers
+ *   onReset: "지금 모두 초기화"를 확인했을 때 (입력값·기록, sessionStorage)
+ *   onDeviceClear: "기기 저장 데이터 삭제"를 확인했을 때 (포트폴리오, localStorage — 이미 지운 뒤에 불러요)
  */
-export function setupDrawer({ onReset }) {
+export function setupDrawer({ onReset, onDeviceClear }) {
     $('menuBtn').addEventListener('click', openDrawer);
     $('scrim').addEventListener('click', closeDrawer);
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') closeDrawer();
     });
-    $('resetBtn').addEventListener('click', () => {
-        if (confirm('모든 기능의 입력값과 계산 기록을 지울까요?')) onReset();
+    // 확인창은 앱 안에 직접 그려요 (브라우저 confirm()은 일부 환경에서 뜨지 않고 바로 "취소"가 돼요)
+    $('resetBtn').addEventListener('click', async () => {
+        const yes = await askConfirm({
+            title: '모두 초기화할까요?',
+            message: '모든 기능의 입력값과 계산 기록을 지워요.\n포트폴리오는 그대로 남아요.',
+            ok: '초기화',
+        });
+        if (yes) onReset();
     });
+    $('deviceClearBtn').addEventListener('click', async () => {
+        const n = portfolio.holdingCount();
+        if (!n) return;
+        const yes = await askConfirm({
+            title: '기기 저장 데이터를 지울까요?',
+            message: `이 기기에 저장한 포트폴리오 ${n}종목을 지워요.\n지우면 되돌릴 수 없어요.`,
+            ok: '지우기',
+            danger: true,
+        });
+        if (!yes) return;
+        portfolio.clearAll();
+        onDeviceClear();
+    });
+    refreshDeviceBtn();
+    portfolio.subscribe(refreshDeviceBtn);
 }
 
 /**
