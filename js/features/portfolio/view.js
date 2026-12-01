@@ -12,7 +12,6 @@ import { dollars } from '../../core/market.js';
 import { escapeHtml, marketLabel } from '../../core/stock-search.js';
 import { SORTS, slices } from './calc.js';   // SORTS: 정렬 버튼
 import { donutHtml, barsHtml } from './charts.js';
-import { STORE_NAME } from '../../core/portfolio-store.js';
 import { SECTOR_CHOICES } from './sector.js';
 
 /* ---------- 숫자 글자 ---------- */
@@ -56,9 +55,8 @@ export const kindTag = (kind) => `<span class="ss-tag is-${kind}">${kind === 'us
 /** @param {boolean} persistent - 기기에 저장되고 있는지 */
 export function noticeHtml(persistent) {
     return persistent
-        ? `<p class="pf-notice">🔒 포트폴리오는 <b>이 기기에(<code>${STORE_NAME}</code>) 저장</b>돼요 (서버로 보내지 않아요).
-            파일이 아니라 이 브라우저의 저장소(localStorage) 안 이름이에요. PC 크롬에서는 F12 → Application → Local Storage에서 볼 수 있어요.
-            지우려면 <b>메뉴 → 기기 저장 데이터 삭제</b>를 누르세요.</p>`
+        ? `<p class="pf-notice">🔒 포트폴리오 데이터는 <b>이 기기의 브라우저에만 저장</b>돼요 (서버로 보내지 않아요).
+            지우려면 <b>메뉴 → 기기 저장 데이터 삭제</b>(또는 브라우저의 사이트 데이터 삭제). 내려받은 백업 파일은 직접 지워 주세요.</p>`
         : `<p class="pf-notice is-warn">⚠ 이 브라우저가 저장을 막고 있어서(사생활 보호 모드 등) <b>창을 닫으면 사라져요.</b></p>`;
 }
 
@@ -75,9 +73,10 @@ export function fxLineHtml(fx, src) {
 /**
  * @param {object} stock - { kind, code, name, ... }
  * @param {{ avg?: string, qty?: string, buyFx?: string }} values - 칸에 넣을 글자
- * @param {{ mode: 'add' | 'edit', fx: number, error?: string }} opt
+ * @param {{ mode: 'add' | 'edit', fx: number, error?: string, fxPending?: boolean }} opt
+ *   fxPending: 오늘 환율을 받는 중 (기준 환율이 아직 처음 값이라 숫자 대신 "받는 중")
  */
-export function formHtml(stock, values, { mode, fx, error = '' }) {
+export function formHtml(stock, values, { mode, fx, error = '', fxPending = false }) {
     const us = stock.kind === 'us';
     // int: 정수 칸 (국내 수량). 미국 수량은 소수점 매수가 있어서 소수 허용
     const field = (name, label, unit, ph, int = false, hint = '') => `
@@ -97,8 +96,8 @@ export function formHtml(stock, values, { mode, fx, error = '' }) {
                 ${field('avg', '평단가', us ? '$' : '원', us ? '180.50' : '70,000')}
                 ${field('qty', '수량', '주', '10', !us)}
             </div>
-            ${us ? field('buyFx', '매수 환율 <span class="field-optional">선택</span>', '원', wonPrecise(fx), false,
-                `<span class="hint">비워 두면 기준 환율 ${wonPrecise(fx)}원으로 계산해요 (환차익 0). 넣으면 주가 수익과 환차익을 나눠 보여줘요.</span>`) : ''}
+            ${us ? field('buyFx', '매수 환율 <span class="field-optional">선택</span>', '원', fxPending ? '' : wonPrecise(fx), false,
+                `<span class="hint">비워 두면 기준 환율 ${fxPending ? '(오늘 환율 받는 중…)' : `${wonPrecise(fx)}원`}으로 계산해요 (환차익 0). 넣으면 주가 수익과 환차익을 나눠 보여줘요.</span>`) : ''}
             ${error ? `<p class="pf-error" role="alert">${error}</p>` : ''}
             <div class="pf-form-btns">
                 ${mode === 'add'
@@ -228,7 +227,7 @@ function itemHtml(r, open, fx, etfOf, etfRate, detailBody, sectorOf) {
                 <span class="pf-row-l">
                     <span class="pf-name">${kindTag(h.kind)}${escapeHtml(h.name)}</span>
                     <span class="pf-meta">${qtyText(h.qty)}주 · 평단 ${priceText(r, h.avg)}</span>
-                    <span class="pf-meta">현재 ${r.noQuote ? '—' : priceText(r, r.price)} ${today}</span>
+                    <span class="pf-meta">현재 ${r.noQuote ? `— ${today}` : `${priceText(r, r.price)} · 오늘 ${today}`}</span>
                 </span>
                 <span class="pf-row-r">
                     <span class="pf-value">${value}</span>

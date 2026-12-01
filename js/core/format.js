@@ -81,3 +81,15 @@ export function formatNumberInput(value, caret, { allowDecimal = true } = {}) {
 
     return { value: formatted, caret: pos };
 }
+
+/**
+ * 낱말 뒤 '을/를': 마지막 글자에 받침이 있으면 '을', 없으면 '를'
+ * 예) "5종목" → "5종목을", "매매 기록 9개" → "매매 기록 9개를". 한글이 아니면 숫자 읽는 법으로 (2·4·5·9 → 를)
+ */
+export function eulReul(word) {
+    const last = String(word).trim().slice(-1);
+    const code = last.charCodeAt(0) - 0xAC00;
+    if (code >= 0 && code < 11172) return `${word}${code % 28 === 0 ? '를' : '을'}`;
+    if (/\d/.test(last)) return `${word}${'2459'.includes(last) ? '를' : '을'}`;
+    return `${word}을(를)`;
+}

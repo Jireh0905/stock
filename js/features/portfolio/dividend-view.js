@@ -2,7 +2,6 @@
  * portfolio/dividend-view.js — 예상 배당 카드 (요약 + [종목별 | 월별 (추정)])
  */
 import { won, wonPrecise } from '../../core/format.js';
-import { dollars } from '../../core/market.js';
 import { escapeHtml } from '../../core/stock-search.js';
 import { krw, kindTag, shortKrw } from './view.js';
 import { FREQ_NAMES } from './dividend.js';
@@ -54,7 +53,8 @@ export function dividendHtml(res, st) {
 function linesHtml(lines) {
     return `<ul class="pf-div-lines">${lines.map(l => {
         const h = l.h;
-        const per = l.us ? `$${dollars(l.dps)}` : `${won(l.dps)}원`;
+        // 주당 배당금은 센트까지 늘 보여줘요 ($1 → $1.00, 작은 금액이라 소수점이 빠지면 어림값처럼 보여요)
+        const per = l.us ? `$${l.dps.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : `${won(l.dps)}원`;
         const meta = l.annual > 0
             ? [l.freq ? `${FREQ_NAMES[l.freq]}${l.freqGuessed ? '(짐작)' : ''}` : '지급 주기 모름', l.nextEx ? `다음 배당락 ${md(l.nextEx)}` : ''].filter(Boolean).join(' · ')
             : (l.noData ? '배당 자료를 받는 중' : '최근 1년 배당 없음');

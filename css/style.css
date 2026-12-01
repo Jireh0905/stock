@@ -2104,3 +2104,37 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
     background: var(--surface); color: var(--text); font: inherit; font-size: 0.875rem; font-weight: 500;
 }
 .pf-sector .pf-etf-why { margin-left: 0; }
+
+/* ---------- 확인창: 직접 지울 백업 파일 · 글자 칸 (core/confirm-dialog.js) ---------- */
+.confirm-dlg { max-height: calc(100dvh - 32px); overflow-y: auto; }
+.confirm-files { margin-top: 12px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-2); }
+.confirm-files-title { margin: 0 0 6px; font-size: 0.8125rem; font-weight: 700; color: var(--up); white-space: normal; word-break: keep-all; }
+.confirm-files-place { font-size: 0.75rem; line-height: 1.5; color: var(--text-2); word-break: break-all; }
+.confirm-files-list {
+    max-height: 132px; overflow-y: auto; overscroll-behavior: contain;
+    margin: 8px 0 0; padding: 6px 8px; list-style: none;
+    border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+    font-size: 0.75rem; font-variant-numeric: tabular-nums; color: var(--text);
+}
+.confirm-files-list li { padding: 3px 0; word-break: break-all; }
+.confirm-files-list li + li { border-top: 1px dashed var(--border); }
+.confirm-files-note { margin: 8px 0 0; font-size: 0.75rem; color: var(--text-2); white-space: normal; word-break: keep-all; }
+.confirm-textarea {
+    width: 100%; margin-top: 12px; padding: 10px;
+    border: 1px solid var(--border); border-radius: 10px;
+    background: var(--surface-2); color: var(--text);
+    font: 0.8125rem/1.4 ui-monospace, Consolas, monospace; resize: vertical;
+}
+.confirm-textarea:focus { outline: none; border-color: var(--primary); background: var(--surface); }
+
+/* 포트폴리오 백업 카드: 파일로 / 복사로 */
+.pf-backup-sub { margin: 14px 0 6px; font-size: 0.8125rem; font-weight: 700; color: var(--text-2); }
+.pf-backup-sub small { margin-left: 4px; font-weight: 500; color: var(--text-3); }
+/* 이 기기에 오래 보관(storage.persist) 상태 한 줄: 보호됨이면 강조색 테두리 */
+.pf-keep { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin: 10px 0 0; padding: 10px 12px;
+    border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); font-size: 0.8125rem; }
+.pf-keep b { color: var(--text); }
+.pf-keep span { flex-basis: 100%; color: var(--text-3); line-height: 1.5; }
+.pf-keep .mini-btn { margin-top: 6px; }
+.pf-keep.is-on { border-color: var(--primary); background: var(--primary-weak); }
+.pf-keep.is-on b { color: var(--primary); }

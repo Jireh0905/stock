@@ -77,13 +77,13 @@ export function historyHtml(rows, st) {
             ${chartSvg(pointsOf(rows, st.mode), st.mode)}
             ${st.mode === 'value' ? '<p class="chart-legend pf-hist-legend"><span><i class="lg-value"></i>평가금액</span><span><i class="lg-cost"></i>매입금액 (넣은 돈)</span></p>' : ''}
             <ul class="rows rows-tight pf-hist-rows">
-                <li><span>${md(s.first.d)} → ${md(s.last.d)} · 기록 ${s.days}일</span><span>${won(s.last.v)}원</span></li>
-                <li><span>평가금액 변화</span><span class="tone-${tone(s.valueChange)}">${signedKrw(s.valueChange)}</span></li>
+                <li><span>${s.days < 2 ? `${md(s.last.d)} · 기록 1일` : `${md(s.first.d)} → ${md(s.last.d)} · 기록 ${s.days}일`}</span><span>${won(s.last.v)}원</span></li>
+                ${s.days < 2 ? '' : `<li><span>평가금액 변화</span><span class="tone-${tone(s.valueChange)}">${signedKrw(s.valueChange)}</span></li>
                 <li class="sub"><span>그중 시세로 생긴 손익 변화</span><span class="tone-${tone(s.plChange)}">${signedKrw(s.plChange)}</span></li>
                 <li class="sub"><span>그중 넣고 뺀 돈 (매입금액 변화)</span><span>${signedKrw(s.costChange)}</span></li>
-                <li><span>최고 · 최저</span><span>${shortKrw(s.hi.v)} (${md(s.hi.d)}) · ${shortKrw(s.lo.v)} (${md(s.lo.d)})</span></li>
+                <li><span>최고 · 최저</span><span>${shortKrw(s.hi.v)} (${md(s.hi.d)}) · ${shortKrw(s.lo.v)} (${md(s.lo.d)})</span></li>`}
             </ul>
-            ${s.days < 3 ? '<p class="pf-foot-note">기록이 아직 적어요. 앱을 열 때마다 그날 평가금액이 쌓여서 선이 길어져요.</p>' : ''}`;
+            ${s.days < 3 ? `<p class="pf-foot-note">기록이 아직 적어요. 앱을 열 때마다 그날 평가금액이 쌓여서 선이 길어져요.${s.days < 2 ? ' 평가금액 변화와 최고·최저는 다른 날 기록이 생기면 보여요.' : ''}</p>` : ''}`;
     }
     return `
         <section class="card pf-history">

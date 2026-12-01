@@ -130,7 +130,7 @@ function highlight(name, query) {
  * @returns {{ input: HTMLInputElement, clear: () => void }}
  */
 export function createStockSearch(container, { kind = 'kr', onPick, autofocus = false, placeholder }) {
-    placeholder ??= { us: '종목 이름이나 코드 (예: 애플, AAPL)', all: '국내·미국 종목 이름이나 코드 (예: 삼성전자, 애플)' }[kind]
+    placeholder ??= { us: '종목 이름이나 코드 (예: 애플, AAPL)', all: '이름·코드 (예: 삼성전자, 애플)' }[kind]
         ?? '종목 이름이나 코드 (예: 삼성전자)';
     container.innerHTML = `
         <div class="ss">

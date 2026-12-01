@@ -90,7 +90,7 @@ export function sellFormHtml(h, v, res, { error, fx }) {
                 <ul class="rows rows-tight pf-preview">
                     <li><span>실현 손익 ${us ? '<small>(수수료 뺀 세전, 양도세는 1년 치 합산)</small>' : '<small>(수수료·세금 뺀 뒤)</small>'}</span>
                         <span class="tone-${tone(res.realized)}"><b>${signedKrw(res.realized)}</b></span></li>
-                    <li class="sub"><span>수수료</span><span>${neg(res.fee)}</span></li>
+                    <li class="sub"><span>수수료 (매수 + 매도)</span><span>${neg(res.fee)}</span></li>
                     ${res.tax ? `<li class="sub"><span>${res.line.etfTax ? '거래세·과세 ETF 세금' : '거래세'}</span><span>${neg(res.tax)}</span></li>` : ''}
                     <li><span>남는 수량</span><span>${res.rest > 0 ? `${qtyText(res.rest)}주 (평단 그대로)` : '<b>0주 → 보유 종목에서 빠져요</b>'}</span></li>
                 </ul>` : ''}
@@ -112,7 +112,7 @@ export function logHtml(trades, st) {
     return `
         <section class="card pf-log">
             <div class="pf-card-head">
-                <h2 class="card-title">매매 기록 · 실현 손익 <span class="card-title-note">${st.total}개</span></h2>
+                <h2 class="card-title">매매 기록 · 실현 손익 <span class="card-title-note">${trades.length === st.total ? `${st.total}개` : `${trades.length}개 / 전체 ${st.total}개`}</span></h2>
                 <div class="pf-sort" role="group" aria-label="연도">
                     ${st.years.map(y => yearBtn(y, y === thisYear ? '올해' : `${y}년`)).join('')}${yearBtn('all', '전체')}
                 </div>
@@ -186,16 +186,41 @@ function tradeHtml(t) {
 
 /* ---------- 백업 카드 ---------- */
 
-export function backupHtml({ holdings, trades }) {
+/**
+ * 이 기기에 오래 보관(navigator.storage.persist) 상태 한 줄
+ * @param {'unknown' | 'yes' | 'no' | 'unsupported'} keep
+ */
+function keepHtml(keep, hasData) {
+    if (keep === 'yes') {
+        return '<p class="pf-keep is-on"><b>이 기기에 오래 보관: 보호됨</b><span>저장 공간이 모자라도 브라우저가 자동으로 지우지 않아요. 직접 지우는 것(기기 저장 데이터 삭제·사이트 데이터 삭제)은 그대로 지워져요.</span></p>';
+    }
+    if (keep === 'no') {
+        return `<p class="pf-keep"><b>이 기기에 오래 보관: 브라우저 판단</b><span>저장 공간이 모자라면 브라우저가 지울 수 있어요. 자주 열거나 북마크하면 허용될 수 있어요.</span>${hasData ? '<button type="button" class="mini-btn" data-keep-request>보관 요청</button>' : ''}</p>`;
+    }
+    if (keep === 'unsupported') {
+        return '<p class="pf-keep"><b>이 기기에 오래 보관: 지원 안 함</b><span>이 브라우저는 보관 요청을 지원하지 않아요. 백업을 가끔 남겨 두세요.</span></p>';
+    }
+    return '';
+}
+
+export function backupHtml({ holdings, trades, keep = 'unknown' }) {
     return `
         <section class="card pf-backup">
             <h2 class="card-title">백업 · 옮기기</h2>
-            <p class="pf-sell-lead">보유 종목 ${holdings}개·매매 기록 ${trades}개·설정을 파일(JSON) 하나로 저장해요. 메모장으로 열어 볼 수 있어요.
-                휴대폰 ↔ PC처럼 다른 기기·브라우저로 옮길 때 그 파일을 불러오면 돼요.</p>
+            <p class="pf-sell-lead">보유 종목 ${holdings}개·매매 기록 ${trades}개·설정을 옮길 수 있어요. 휴대폰 ↔ PC처럼 다른 기기·브라우저로 옮길 때 써요.</p>
+            ${keepHtml(keep, holdings || trades)}
+            <h3 class="pf-backup-sub">파일로</h3>
             <div class="pf-form-btns pf-backup-btns">
-                <button type="button" class="ghost-btn" data-backup-load>불러오기</button>
+                <button type="button" class="ghost-btn" data-backup-load>파일 불러오기</button>
                 <button type="button" class="save-btn" data-backup-save ${holdings || trades ? '' : 'disabled'}>백업 파일 저장</button>
             </div>
+            <p class="pf-foot-note">JSON 파일 하나로 내려받아요 (메모장으로 열 수 있어요). 내려받은 파일은 앱이 지울 수 없어서 필요 없으면 직접 지워 주세요.</p>
+            <h3 class="pf-backup-sub">복사로 <small>기기에 파일이 남지 않아요</small></h3>
+            <div class="pf-form-btns pf-backup-btns">
+                <button type="button" class="ghost-btn" data-backup-paste>백업 붙여넣기</button>
+                <button type="button" class="save-btn" data-backup-copy ${holdings || trades ? '' : 'disabled'}>백업 복사</button>
+            </div>
+            <p class="pf-foot-note">같은 내용을 글자로 복사해요. 카톡 "나와의 채팅"·메모에 붙여 넣어 옮긴 뒤, 다른 기기에서 [백업 붙여넣기]에 붙여 넣으세요.</p>
             <input type="file" accept=".json,application/json" data-backup-file hidden>
             <p class="pf-foot-note">불러오면 지금 포트폴리오를 백업 내용으로 <b>통째로 바꿔요</b> (합치지 않아요). 바꾸기 전에 확인창이 떠요.</p>
         </section>`;

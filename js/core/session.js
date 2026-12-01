@@ -149,6 +149,18 @@ export function setInputs(feature, value) {
     persist();
 }
 
+/**
+ * 기기 저장 데이터를 지울 때 이 탭에 남은 포트폴리오 흔적도 지워요.
+ *   - 포트폴리오 화면 설정 (정렬·탭·체크한 종목·매도 수량 등)
+ *   - 최근 본 종목 (포트폴리오에서 검색한 종목 이름이 다른 화면 검색칸에 남지 않게)
+ * 다른 계산기의 입력값·기록·기준 환율은 그대로 둬요 ("지금 모두 초기화"가 지우는 것).
+ */
+export function forgetPortfolioTraces() {
+    delete state.inputs.portfolio;
+    state.recentStocks = [];
+    persist();
+}
+
 /* ---------- 기록 ---------- */
 
 /** 기능 id 하나 또는 여러 개 → 해당 기록인지 판별하는 함수 (없으면 전부) */

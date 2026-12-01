@@ -42,10 +42,11 @@ import { simulateSell } from './sell.js';
 import { sellHtml, settingText } from './sell-view.js';
 import { etfTaxOf } from './etf-tax.js';
 import { won, wonPrecise } from '../../core/format.js';
-import { askConfirm } from '../../core/confirm-dialog.js';
+import { askConfirm, askText, showText } from '../../core/confirm-dialog.js';
+import { persistState, checkPersist, requestPersist } from '../../core/storage-guard.js';
 import { afterBuy, sellResult, today, realizedOf } from './trade.js';
 import { detailTabsHtml, buyFormHtml, sellFormHtml, logHtml, backupHtml } from './trade-view.js';
-import { downloadBackup, readBackup } from './backup.js';
+import { downloadBackup, readBackup, readBackupText, copyBackup } from './backup.js';
 import { snapshotOf, inRange, whatIf, PERIODS, MODES, RANGES } from './history.js';
 import { historyHtml } from './history-view.js';
 import { loadPerf, perfFor, tickerOf, BENCH } from './perf-data.js';
@@ -62,6 +63,8 @@ const UNDO_MS = 6000;
 const live = { loading: false, error: '', time: 0 };
 /** 이 창에서 오늘 환율을 자동으로 받아 봤는지 (한 번만) */
 let fxTried = false;
+/** 오늘 환율을 받는 중 (처음 값 1,300원이 잠깐 보이지 않게, 담기 칸에 "받는 중"으로) */
+let fxLoading = false;
 /** 국내 ETF 분류 번호 (종목 목록에서, 코드 → 번호). 받기 전에는 null → 이름으로 짐작 */
 let etfTabs = null;
 
@@ -150,6 +153,30 @@ export default {
         const realized0 = store.getSettings().realizedUs;
         let realizedLoss = realized0 < 0;
         let realizedText = realized0 ? won(Math.abs(realized0)) : '';
+
+        /**
+         * 저장된 설정이 바뀌었으면(백업 불러오기·기기 데이터 삭제·다른 탭) 실현 손익 칸 글자도 따라가게 해요.
+         * 예전에는 화면을 열 때 한 번만 읽어서, 불러온 뒤에도 칸이 빈칸·옛 값으로 보였어요 (계산에는 새 값).
+         * 지금 그 칸에 커서가 있으면(치는 중) 건드리지 않아요.
+         */
+        const syncRealized = (settings) => {
+            if (document.activeElement?.matches?.('[data-realized]')) return;
+            const typed = (realizedLoss ? -1 : 1) * (parseNumber(realizedText) || 0);
+            if (typed === settings.realizedUs) return;
+            realizedLoss = settings.realizedUs < 0;
+            realizedText = settings.realizedUs ? won(Math.abs(settings.realizedUs)) : '';
+            const box = view.querySelector('[data-realized]');
+            if (box) box.value = realizedText;   // 한 번 친 칸은 다시 그려도 글자가 안 바뀌어서 직접 넣어요
+        };
+
+        /** 수수료·세율 칸도 같은 이유로: 저장된 값과 다르면(커서가 없는 칸만) 저장된 값으로 */
+        const syncSettingInputs = (settings) => {
+            view.querySelectorAll('[data-set]').forEach(input => {
+                if (input === document.activeElement) return;
+                const key = input.dataset.set;
+                if (parseNumber(input.value) !== settings[key]) input.value = settingText(key, settings[key]);
+            });
+        };
         /** 국내 종목의 ETF·과세 여부 (목록의 분류 번호 + 사용자가 바꾼 값) */
         const etfOf = (h) => etfTaxOf(h, etfTabs?.get(h.code));
         /** 가정 성과·배당·섹터를 함께 받은 트레이딩뷰 자료 (지금 종목 묶음 것) */
@@ -199,15 +226,18 @@ export default {
             const fx = getFx();
             let body;
             if (detailMode === 'edit') {
-                body = formHtml(h, editValues, { mode: 'edit', fx, error: editError })
+                body = formHtml(h, editValues, { mode: 'edit', fx, error: editError, fxPending: fxLoading && !hasFx() })
                     + '<p class="pf-foot-note pf-edit-note">잘못 넣은 값을 바로잡을 때 써요. 실제로 사고판 건 [추가 매수]·[매도 기록]으로 남기세요. 고친 내용은 매매 기록에 "고침"으로 남아요.</p>';
             } else {
                 const v = readTrade(h, detailMode);
                 const filled = !v.error && (detailMode === 'sell' || parseNumber(tradeValues.qty) > 0);
+                // 수량을 넣었는데 맞지 않으면(보유보다 많이 팖, 국내 소수 수량) [저장]을 누르기 전에 바로 알려줘요
+                const liveError = v.error && String(tradeValues.qty ?? '').trim() && !v.error.endsWith('넣어 주세요') ? v.error : '';
+                const error = tradeError || liveError;
                 if (detailMode === 'buy') {
-                    body = buyFormHtml(h, tradeValues, filled ? afterBuy(h, v, fx) : null, { error: tradeError, fx });
+                    body = buyFormHtml(h, tradeValues, filled ? afterBuy(h, v, fx) : null, { error, fx });
                 } else {
-                    body = sellFormHtml(h, tradeValues, filled ? sellResult(h, v, store.getSettings(), etfOf, fx) : null, { error: tradeError, fx });
+                    body = sellFormHtml(h, tradeValues, filled ? sellResult(h, v, store.getSettings(), etfOf, fx) : null, { error, fx });
                 }
             }
             return detailTabsHtml(detailMode) + body;
@@ -216,7 +246,7 @@ export default {
         /* ---------- 그리기 ---------- */
 
         const drawForm = () => {
-            morph(slot('form'), picked ? formHtml(picked, addValues, { mode: 'add', fx: getFx(), error: addError }) : '');
+            morph(slot('form'), picked ? formHtml(picked, addValues, { mode: 'add', fx: getFx(), error: addError, fxPending: fxLoading && !hasFx() }) : '');
         };
 
         /** 지난번 목록 순서 (펼친 칸이 있는 동안은 순서를 고정해서, 시세가 바뀌어도 고치던 줄이 움직이지 않게) */
@@ -251,13 +281,15 @@ export default {
                 // 올해 이미 실현한 해외 손익 = 매매 기록의 미국 매도 + 직접 넣은 몫 (이 앱 밖에서 판 것)
                 const recordedUs = realizedOf(store.getTrades(), String(new Date().getFullYear())).us;
                 const res = simulateSell(ev.rows, pick, { ...settings, realizedUs: settings.realizedUs + recordedUs }, etfOf, fx);
+                syncRealized(settings);
                 morph(slot('sell'), sellHtml(ev, res, { pick, qtyText: ui.sellQty, settings, realizedText, realizedLoss, rows, recordedUs }));
+                syncSettingInputs(settings);
             }
             if (!holdings.length) morph(slot('sell'), '');
             drawHistory();
             drawDividend();
             drawLog();
-            morph(slot('backup'), backupHtml({ holdings: holdings.length, trades: store.getTrades().length }));
+            morph(slot('backup'), backupHtml({ holdings: holdings.length, trades: store.getTrades().length, keep: persistState() }));
             morph(slot('undo'), removed ? undoHtml(removed.text) : '');
         };
 
@@ -378,6 +410,7 @@ export default {
 
         /** 오늘 환율 받아서 기준 환율로 (버튼, 또는 처음 열 때 한 번) */
         async function loadFx(quiet = false) {
+            fxLoading = true;
             try {
                 const { rate, date } = await fetchTodayFx();
                 setFx(rate, date);
@@ -386,6 +419,7 @@ export default {
                 if (!quiet) showToast('오늘 환율을 받지 못했어요');
                 console.warn('[포트폴리오] 환율:', err);
             }
+            fxLoading = false;
             draw();
         }
 
@@ -409,10 +443,11 @@ export default {
             const f = slot('form');
             f.innerHTML = '';
             f.__html = '';
+            // 미국 종목을 처음 담을 때 기준 환율이 정해지지 않았으면 오늘 환율을 받아 와요
+            // (그리기 전에 시작해야 칸에 처음 값 1,300원 대신 "받는 중"이 보여요)
+            if (stock.kind === 'us') autoFx();
             draw();
             focusIn('[data-form="add"] input[name="avg"]');
-            // 미국 종목을 처음 담을 때 기준 환율이 정해지지 않았으면 오늘 환율을 받아 와요
-            if (stock.kind === 'us') autoFx();
         }
 
         function openEdit(h, mode = 'buy') {
@@ -508,9 +543,26 @@ export default {
 
         /** 백업 파일을 골랐을 때: 검사 → 확인 → 통째로 바꾸기 */
         async function loadBackupFile(file) {
+            return applyBackup(() => readBackup(file));
+        }
+
+        /** 백업 붙여넣기: 글자 칸 → 같은 검사·확인 */
+        async function pasteBackup() {
+            const text = await askText({
+                title: '백업 붙여넣기',
+                message: '다른 기기에서 [백업 복사]한 글자를 그대로 붙여 넣으세요.',
+                ok: '불러오기',
+                placeholder: '{"app":"jireh-portfolio", …',
+            });
+            if (text == null) return;
+            return applyBackup(() => readBackupText(text));
+        }
+
+        /** 백업(파일·글자 공용)을 검사하고, 확인을 받아 통째로 바꿔요 */
+        async function applyBackup(read) {
             let b;
             try {
-                b = await readBackup(file);
+                b = await read();
             } catch (err) {
                 return askConfirm({ title: '불러오지 못했어요', message: `${err.message}\n지금 포트폴리오는 그대로예요.`, ok: '확인', cancel: null });
             }
@@ -523,6 +575,7 @@ export default {
             });
             if (!yes) return;
             store.replaceAll(b.data);
+            requestPersist().then(draw);   // 불러온 데이터도 오래 보관 요청 (불러오기도 사용자가 누른 동작)
             openId = null;
             picked = null;
             removed = null;
@@ -543,6 +596,8 @@ export default {
             store.addTrade({ date: today(), side: 'buy', kind: s.kind, code: s.code, name: s.name, price: r.avg, qty: r.qty,
                 ...(s.kind === 'us' ? { fx: r.buyFx ?? getFx() } : {}) });
             showToast(`${withEulReul(s.name)} 담았어요`);
+            // 사용자가 [담기]를 누른 순간 "오래 보관"을 요청해요 (이미 보호됐으면 묻지 않아요)
+            requestPersist().then(draw);
             picked = null;
             addValues = {};
             addError = '';
@@ -720,6 +775,18 @@ export default {
                 return showToast('백업 파일을 저장했어요');
             }
             if (t('[data-backup-load]')) return view.querySelector('[data-backup-file]').click();
+            if (t('[data-backup-paste]')) return pasteBackup();
+            if (t('[data-keep-request]')) {
+                return requestPersist().then((st) => {
+                    draw();
+                    showToast(st === 'yes' ? '이 기기에 오래 보관하도록 허용됐어요' : '브라우저가 아직 허용하지 않았어요. 자주 열거나 북마크하면 허용될 수 있어요');
+                });
+            }
+            if (t('[data-backup-copy]')) {
+                return copyBackup().then(({ ok, text }) => (ok
+                    ? showToast('백업을 복사했어요. 다른 기기에서 [백업 붙여넣기]에 붙여 넣으세요')
+                    : showText({ title: '백업 복사', message: '자동으로 복사하지 못했어요. 아래 글자를 모두 골라 직접 복사해 주세요.', text, onCopy: () => store.recordBackup('', 'copy') })));
+            }
             if (t('[data-undo]')) {
                 if (removed?.type === 'trade') store.restoreTrade(removed);
                 else if (removed) store.restoreHolding(removed);
@@ -785,6 +852,9 @@ export default {
                 draw();
             }).catch(() => {});
         }
+
+        // 오래 보관(persist) 상태는 확인만 해요 (요청은 [담기]·불러오기처럼 사용자가 누를 때)
+        checkPersist().then(draw);
 
         // 처음: 30초 안에 받은 시세가 있으면 그대로, 아니면 새로 받기
         if (store.getHoldings().some(h => h.kind === 'us')) autoFx();

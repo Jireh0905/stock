@@ -14,6 +14,7 @@
  *     portfolios: [{ id, name, holdings: [보유 종목], trades: [매매 기록], history: [날마다 기록] }],   ← 지금은 하나만 써요 (여러 개는 나중에 화면만 추가)
  *     quotes: { 'kr:005930': { price, prev, open, session, tradedAt, delay, time } },   ← 마지막 시세 (오프라인일 때 지난 값)
  *     settings: { commKr, commUs, taxKr, usTax, usDeduction, etfTax, realizedUs, realizedYear },   ← 매도 시뮬레이션 설정 (바꾼 것만)
+ *     backups: [{ name, at, kind: 'file' | 'copy' }],   ← 이 기기에서 만든 백업 (기기 데이터 삭제 때 지울 파일을 알려주려고. 백업 파일에는 넣지 않아요)
  *   }
  *   보유 종목 = { id, kind: 'kr' | 'us', code, name, market?(국내 K·Q·E), exchange?·type?·en?(미국),
  *               qty, avg (국내 원 / 미국 달러), buyFx (미국 매수 환율, null이면 기준 환율), addedAt,
@@ -33,7 +34,7 @@ const listeners = new Set();
 /** localStorage를 쓸 수 있는지 (사생활 보호 모드·저장 막힘이면 false → 이 창에서만 기억) */
 let persistent = true;
 
-const empty = () => ({ version: VERSION, portfolios: [{ id: 'main', name: '내 포트폴리오', holdings: [], trades: [], history: [] }], quotes: {}, settings: {} });
+const empty = () => ({ version: VERSION, portfolios: [{ id: 'main', name: '내 포트폴리오', holdings: [], trades: [], history: [] }], quotes: {}, settings: {}, backups: [] });
 
 function load() {
     try {
@@ -43,6 +44,7 @@ function load() {
         if (saved?.version !== VERSION || !Array.isArray(saved.portfolios) || !saved.portfolios.length) return empty();
         saved.quotes ??= {};
         saved.settings ??= {};
+        saved.backups ??= [];
         saved.portfolios.forEach(p => { p.trades ??= []; p.history ??= []; });
         return saved;
     } catch {
@@ -235,7 +237,8 @@ export function resetSettings() {
 /* ---------- 기기 저장 데이터 ---------- */
 
 /** 기기에 남길 게 있는지 (보유 종목이나 매매 기록이 하나라도 있으면) */
-export const hasData = () => state.portfolios.some(p => p.holdings.length > 0 || p.trades?.length > 0 || p.history?.length > 0);
+export const hasData = () => state.portfolios.some(p => p.holdings.length > 0 || p.trades?.length > 0 || p.history?.length > 0)
+    || state.backups?.length > 0;
 
 /** 매매 기록 수 (삭제 확인창 문구용) */
 export const tradeCount = () => state.portfolios.reduce((n, p) => n + (p.trades?.length ?? 0), 0);
@@ -254,16 +257,33 @@ export function exportData() {
     };
 }
 
-/** 백업으로 통째로 바꾸기 (검사는 backup.js가 먼저 해요) */
+/** 백업으로 통째로 바꾸기 (검사는 backup.js가 먼저 해요). 이 기기에서 만든 백업 목록은 이 기기 것이라 그대로 둬요 */
 export function replaceAll(data) {
     state = {
         version: VERSION,
         portfolios: data.portfolios.map(p => ({ id: p.id, name: p.name, holdings: p.holdings, trades: p.trades ?? [], history: p.history ?? [] })),
         quotes: {},
         settings: data.settings ?? {},
+        backups: state.backups ?? [],
     };
     persist();
 }
+
+/* ---------- 이 기기에서 만든 백업 ---------- */
+
+/**
+ * 백업을 만들었다고 적어 둬요 (파일 이름·시각). 기기 저장 데이터를 지울 때 "직접 지울 파일" 목록으로 보여줘요.
+ * 웹페이지는 내려받은 파일을 지울 수 없어서, 어떤 파일이 생겼는지라도 알려주려는 거예요.
+ * @param {string} name - 파일 이름 (복사는 '')
+ * @param {'file' | 'copy'} kind
+ */
+export function recordBackup(name, kind = 'file') {
+    state.backups = [...(state.backups ?? []), { name, at: Date.now(), kind }];
+    persist();
+}
+
+/** 이 기기에서 만든 백업 (오래된 것부터) */
+export const getBackups = () => state.backups ?? [];
 
 /** 이 기기에 저장한 포트폴리오를 모두 지워요 (메뉴 → 기기 저장 데이터 삭제) */
 export function clearAll() {

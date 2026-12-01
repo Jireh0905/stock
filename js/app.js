@@ -357,6 +357,7 @@ setupDrawer({
         showToast('모두 초기화했어요');
     },
     onDeviceClear: () => {
+        session.forgetPortfolioTraces();   // 이 탭의 최근 검색 종목·포트폴리오 화면 설정도 함께
         render();
         showToast('기기 저장 데이터를 지웠어요');
     },

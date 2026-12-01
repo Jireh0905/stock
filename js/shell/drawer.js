@@ -8,6 +8,8 @@
 import { icon } from '../core/icons.js';
 import * as portfolio from '../core/portfolio-store.js';
 import { askConfirm } from '../core/confirm-dialog.js';
+import { eulReul } from '../core/format.js';
+import { downloadPlace } from '../features/portfolio/backup.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -30,7 +32,8 @@ function refreshDeviceBtn() {
  * 메뉴 버튼·배경·Esc 키·초기화 버튼을 연결해요. 처음에 한 번만 호출.
  * @param {{ onReset: () => void, onDeviceClear: () => void }} handlers
  *   onReset: "지금 모두 초기화"를 확인했을 때 (입력값·기록, sessionStorage)
- *   onDeviceClear: "기기 저장 데이터 삭제"를 확인했을 때 (포트폴리오, localStorage — 이미 지운 뒤에 불러요)
+ *   onDeviceClear: "기기 저장 데이터 삭제"를 확인했을 때 (포트폴리오 localStorage는 이미 지운 뒤에 불러요 →
+ *                  app.js가 이 탭의 최근 검색 종목·포트폴리오 화면 설정도 지워요)
  */
 export function setupDrawer({ onReset, onDeviceClear }) {
     $('menuBtn').addEventListener('click', openDrawer);
@@ -51,10 +54,14 @@ export function setupDrawer({ onReset, onDeviceClear }) {
         if (!portfolio.hasData()) return;
         const n = portfolio.holdingCount();
         const t = portfolio.tradeCount();
-        const what = [n && `${n}종목`, t && `매매 기록 ${t}개`].filter(Boolean).join('과 ') || '자산 추이 기록';
+        const d = portfolio.getHistory().length;
+        // "7종목, 매매 기록 9개, 자산 추이 기록 94일" (있는 것만). 다 없으면 백업 목록만 남은 경우
+        const what = [n && `${n}종목`, t && `매매 기록 ${t}개`, d && `자산 추이 기록 ${d}일`].filter(Boolean).join(', ') || '백업 기록';
         const yes = await askConfirm({
+            files: backupFilesBox(),
             title: '기기 저장 데이터를 지울까요?',
-            message: `이 기기에 저장한 포트폴리오 ${what}을 지워요.\n지우면 되돌릴 수 없어요. (필요하면 먼저 포트폴리오 → 백업 파일 저장)`,
+            message: `이 기기에 저장한 포트폴리오 ${eulReul(what)} 지워요.\n이 탭의 최근 검색 종목과 포트폴리오 화면 설정도 함께 지워요.
+지우면 되돌릴 수 없어요. (필요하면 먼저 포트폴리오 → 백업 파일 저장)`,
             ok: '지우기',
             danger: true,
         });
@@ -64,6 +71,30 @@ export function setupDrawer({ onReset, onDeviceClear }) {
     });
     refreshDeviceBtn();
     portfolio.subscribe(refreshDeviceBtn);
+}
+
+/**
+ * 기기 저장 데이터 삭제 확인창의 "직접 지울 백업 파일" 칸 (이 기기에서 만든 백업이 있을 때만)
+ * 웹페이지는 내려받은 파일을 지울 수 없어서, 저장 위치와 파일 이름을 보여줘 직접 지우게 해요.
+ * 같은 날 여러 번 저장했으면 한 줄로 묶어요 (브라우저가 두 번째부터 " (1)", " (2)"를 붙여 저장해요).
+ */
+function backupFilesBox() {
+    const list = portfolio.getBackups();
+    const files = list.filter(b => b.kind === 'file');
+    const copies = list.filter(b => b.kind === 'copy').length;
+    if (!files.length && !copies) return null;
+    const counts = new Map();
+    files.forEach(b => counts.set(b.name, (counts.get(b.name) ?? 0) + 1));
+    // 최근 파일이 위로 (이름에 날짜가 들어 있어서 이름 역순 = 최근 순)
+    const items = [...counts].sort((a, b) => b[0].localeCompare(a[0])).map(([name, k]) => (k > 1 ? `${name}  (${k}번 저장 — "${name.replace('.json', '')} (1).json"처럼 번호가 붙은 파일도)` : name));
+    return {
+        title: files.length
+            ? `내려받은 백업 파일 ${files.length}개는 이 버튼으로 지워지지 않아요. 아래 위치에서 직접 지워 주세요.`
+            : '복사한 백업은 이 버튼으로 지워지지 않아요.',
+        place: files.length ? downloadPlace() : [],
+        items,
+        note: copies ? `[백업 복사]로 ${copies}번 복사했어요. 붙여 넣은 곳(카톡·메모 등)에 남은 내용도 직접 지워 주세요.` : '',
+    };
 }
 
 /**
