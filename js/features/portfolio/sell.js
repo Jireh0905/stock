@@ -69,8 +69,8 @@ export function simulateSell(rows, pick, s, etfOf, fx) {
     };
 }
 
-/** 한 종목을 qty만큼 팔 때 */
-function lineOf(r, qty, s, etfOf, fx) {
+/** 한 종목을 qty만큼 팔 때 (매도 기록 trade.js도 같은 식을 써요) */
+export function lineOf(r, qty, s, etfOf, fx) {
     const h = r.h;
     if (r.us) {
         // 수수료는 달러로 계산해서 각 환율로 (매수 수수료 = 매수 환율, 매도 = 기준 환율)

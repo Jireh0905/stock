@@ -8,6 +8,8 @@
  *   view.js ................... 카드 HTML
  *   sell.js / sell-view.js .... "지금 팔면?" 매도 시뮬레이션 (수수료·거래세·과세 ETF·해외 양도세 합산)
  *   etf-tax.js ................ 국내 ETF 과세 자동 분류 (네이버 ETF 분류 번호 + 이름)
+ *   trade.js / trade-view.js .. 추가 매수·매도 기록, 매매 기록·실현 손익 카드
+ *   backup.js ................. 백업 파일 저장·불러오기
  *   index.js .................. 화면 연결 · 시세 받기 · 자동 갱신 (이 파일)
  *
  * 시세: 국내는 네이버(core/naver.js, 모든 종목 한 번에), 미국은 트레이딩뷰(15분 지연, 한 번에).
@@ -38,8 +40,14 @@ import { simulateSell } from './sell.js';
 import { sellHtml, settingText } from './sell-view.js';
 import { etfTaxOf } from './etf-tax.js';
 import { won, wonPrecise } from '../../core/format.js';
+import { askConfirm } from '../../core/confirm-dialog.js';
+import { afterBuy, sellResult, today, realizedOf } from './trade.js';
+import { detailTabsHtml, buyFormHtml, sellFormHtml, logHtml, backupHtml } from './trade-view.js';
+import { downloadBackup, readBackup } from './backup.js';
 
 const AUTO_REFRESH_MS = 30 * 1000;
+/** 매매 기록 종류 이름 */
+const SIDE_NAMES = { buy: '매수', sell: '매도', edit: '고침' };
 const UNDO_MS = 6000;
 
 /** 시세 받기 상태 (모듈 변수라 다른 화면에 다녀와도 남아요) */
@@ -83,6 +91,11 @@ export default {
     color: 'c11',
     records: false,
 
+    /** 종목 정보가 종목을 넘겨줄 때 (값은 mount의 ctx.received로 받아요. 저장할 입력값은 그대로) */
+    receive(inputs) {
+        return inputs;
+    },
+
     mount(view, ctx) {
         view.innerHTML = `
             <div class="pf-page">
@@ -96,11 +109,13 @@ export default {
                     <div class="pf-col">
                         <div data-slot="summary"></div>
                         <div data-slot="chart"></div>
+                        <div data-slot="log"></div>
                     </div>
                     <div class="pf-col">
                         <div data-slot="fx"></div>
                         <div data-slot="list"></div>
                         <div data-slot="sell"></div>
+                        <div data-slot="backup"></div>
                     </div>
                 </div>
                 <div data-slot="undo"></div>
@@ -114,6 +129,8 @@ export default {
             by: ctx.inputs?.by === 'market' ? 'market' : 'stock',
             sellOff: Array.isArray(ctx.inputs?.sellOff) ? ctx.inputs.sellOff : [],   // 체크를 끈 종목 id (새로 담은 종목은 체크된 채로)
             sellQty: ctx.inputs?.sellQty ?? {},                                     // 매도 수량 글자 (비우면 전량)
+            logYear: ctx.inputs?.logYear ?? String(new Date().getFullYear()),        // 매매 기록: 고른 해 ('all' = 전체)
+            logCode: ctx.inputs?.logCode ?? '',                                     // 매매 기록: 고른 종목 ('kr:005930', '' = 전체)
         };
         const remember = () => ctx.saveInputs({ ...ui });
         // 올해 실현한 해외 손익 칸 (부호는 [이익 | 손실] 버튼, 칸에는 크기만)
@@ -129,8 +146,52 @@ export default {
         let openId = null;            // 펼친 보유 종목
         let editValues = {};          // 펼친 칸 글자
         let editError = '';
-        let removed = null;           // 되돌리기용 { item, index }
+        let removed = null;           // 되돌리기용 { type: 'holding' | 'trade', item, index, text }
         let undoTimer = 0;
+        let detailMode = 'buy';       // 펼친 칸의 탭: 'buy' 추가 매수 · 'sell' 매도 기록 · 'edit' 고치기
+        let tradeValues = {};         // 추가 매수·매도 칸 글자 { date, price, qty, fx }
+        let tradeError = '';
+
+        /** 지금 시세 (없으면 평단) */
+        const priceNow = (h) => store.getQuotes()[store.quoteKey(h.kind, h.code)]?.price ?? h.avg;
+        /** 추가 매수·매도 칸 처음 값: 가격 = 현재가, 날짜 = 오늘, 미국 환율 = 기준 환율 (수량은 비워요) */
+        const freshTrade = (h) => ({ date: today(), price: textOf(priceNow(h)), qty: '', fx: h.kind === 'us' ? textOf(getFx()) : '' });
+
+        /** 추가 매수·매도 칸 값 확인 → { price, qty, fx, date } 또는 { error } */
+        function readTrade(h, mode) {
+            const price = parseNumber(tradeValues.price);
+            let qty = parseNumber(tradeValues.qty);
+            const fxText = (tradeValues.fx ?? '').trim();
+            const fx = fxText ? parseNumber(fxText) : getFx();
+            if (!(price > 0)) return { error: `${mode === 'buy' ? '매수가' : '매도가'}를 넣어 주세요` };
+            if (mode === 'sell' && !(qty > 0)) qty = h.qty;   // 비우면 전량
+            if (!(qty > 0)) return { error: '수량을 넣어 주세요' };
+            if (h.kind === 'kr' && !Number.isInteger(qty)) return { error: '국내 주식 수량은 정수로 넣어 주세요' };
+            if (mode === 'sell' && qty > h.qty + 1e-9) return { error: `보유 수량(${textOf(h.qty)}주)보다 많이 팔 수 없어요` };
+            if (h.kind === 'us' && !(fx > 0)) return { error: '환율을 확인해 주세요' };
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(tradeValues.date ?? '')) return { error: '날짜를 넣어 주세요' };
+            return { price, qty, fx: h.kind === 'us' ? fx : null, date: tradeValues.date };
+        }
+
+        /** 펼친 칸의 탭과 입력칸 (view.js listHtml이 펼친 종목에 대해 불러요) */
+        const detailBody = (r) => {
+            const h = r.h;
+            const fx = getFx();
+            let body;
+            if (detailMode === 'edit') {
+                body = formHtml(h, editValues, { mode: 'edit', fx, error: editError })
+                    + '<p class="pf-foot-note pf-edit-note">잘못 넣은 값을 바로잡을 때 써요. 실제로 사고판 건 [추가 매수]·[매도 기록]으로 남기세요. 고친 내용은 매매 기록에 "고침"으로 남아요.</p>';
+            } else {
+                const v = readTrade(h, detailMode);
+                const filled = !v.error && (detailMode === 'sell' || parseNumber(tradeValues.qty) > 0);
+                if (detailMode === 'buy') {
+                    body = buyFormHtml(h, tradeValues, filled ? afterBuy(h, v, fx) : null, { error: tradeError, fx });
+                } else {
+                    body = sellFormHtml(h, tradeValues, filled ? sellResult(h, v, store.getSettings(), etfOf, fx) : null, { error: tradeError, fx });
+                }
+            }
+            return detailTabsHtml(detailMode) + body;
+        };
 
         /* ---------- 그리기 ---------- */
 
@@ -159,7 +220,7 @@ export default {
                 const rows = sortRows(ev.rows, ui.sort, openId ? order : null);
                 order = rows.map(r => r.h.id);
                 const settings = store.getSettings();
-                morph(slot('list'), listHtml(ev, { rows, sort: ui.sort, openId, formValues: editValues, formError: editError, fx, etfOf, etfRate: wonPrecise(settings.etfTax) }));
+                morph(slot('list'), listHtml(ev, { rows, sort: ui.sort, openId, fx, etfOf, etfRate: wonPrecise(settings.etfTax), detailBody }));
                 // 지금 팔면? (체크를 끄지 않은 종목 → 수량)
                 const pick = {};
                 for (const h of holdings) {
@@ -167,11 +228,36 @@ export default {
                     const q = parseNumber(ui.sellQty[h.id]);
                     pick[h.id] = q > 0 ? q : null;
                 }
-                const res = simulateSell(ev.rows, pick, settings, etfOf, fx);
-                morph(slot('sell'), sellHtml(ev, res, { pick, qtyText: ui.sellQty, settings, realizedText, realizedLoss, rows }));
+                // 올해 이미 실현한 해외 손익 = 매매 기록의 미국 매도 + 직접 넣은 몫 (이 앱 밖에서 판 것)
+                const recordedUs = realizedOf(store.getTrades(), String(new Date().getFullYear())).us;
+                const res = simulateSell(ev.rows, pick, { ...settings, realizedUs: settings.realizedUs + recordedUs }, etfOf, fx);
+                morph(slot('sell'), sellHtml(ev, res, { pick, qtyText: ui.sellQty, settings, realizedText, realizedLoss, rows, recordedUs }));
             }
             if (!holdings.length) morph(slot('sell'), '');
-            morph(slot('undo'), removed ? undoHtml(removed.item.name) : '');
+            drawLog();
+            morph(slot('backup'), backupHtml({ holdings: holdings.length, trades: store.getTrades().length }));
+            morph(slot('undo'), removed ? undoHtml(removed.text) : '');
+        };
+
+        /** 매매 기록 · 실현 손익 카드 */
+        const drawLog = () => {
+            const all = store.getTrades();
+            if (!all.length && !store.getHoldings().length) return morph(slot('log'), '');
+            const thisYear = String(new Date().getFullYear());
+            const years = [...new Set([thisYear, ...all.map(t => t.date?.slice(0, 4)).filter(Boolean)])].sort().reverse();
+            const codes = [...new Map(all.map(t => [`${t.kind}:${t.code}`, t.name])).entries()];
+            if (ui.logCode && !codes.some(([k]) => k === ui.logCode)) ui.logCode = '';
+            const list = all
+                .filter(t => (ui.logYear === 'all' || t.date?.startsWith(ui.logYear)) && (!ui.logCode || `${t.kind}:${t.code}` === ui.logCode))
+                .sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '') || b.at - a.at);
+            const s = store.getSettings();
+            const sum = realizedOf(all, ui.logYear);
+            const usYear = realizedOf(all, thisYear).us + s.realizedUs;
+            morph(slot('log'), logHtml(list, {
+                year: ui.logYear, code: ui.logCode, years, codes, sum, total: all.length,
+                manual: s.realizedUs,
+                usTax: Math.max(0, usYear - s.usDeduction) * (s.usTax / 100),
+            }));
         };
 
         /* ---------- 시세 받기 ---------- */
@@ -237,12 +323,12 @@ export default {
 
         const focusIn = (sel) => requestAnimationFrame(() => view.querySelector(sel)?.focus());
 
-        function pick(stock) {
+        function pick(stock, fromStockPage = false) {
             const existing = store.findHolding(stock.kind, stock.code);
             if (existing) {
                 picked = null;
                 openEdit(existing);
-                showToast('이미 담겨 있어요. 아래에서 고칠 수 있어요');
+                if (!fromStockPage) showToast('이미 담겨 있어요. 아래에서 추가 매수·매도 기록·고치기를 할 수 있어요');
                 requestAnimationFrame(() => view.querySelector(`.pf-item[data-id="${existing.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
                 return;
             }
@@ -259,11 +345,120 @@ export default {
             if (stock.kind === 'us') autoFx();
         }
 
-        function openEdit(h) {
+        function openEdit(h, mode = 'buy') {
             openId = h.id;
-            editValues = { avg: textOf(h.avg), qty: textOf(h.qty), buyFx: h.buyFx ? textOf(h.buyFx) : '' };
+            switchMode(mode);
+        }
+
+        /** 고치기 칸 처음 값 = 지금 보유 값 */
+        const freshEdit = (h) => ({ avg: textOf(h.avg), qty: textOf(h.qty), buyFx: h.buyFx ? textOf(h.buyFx) : '' });
+
+        /**
+         * 펼친 칸의 탭 바꾸기: 칸 값을 지금 보유 값으로 다시 채우고, 입력칸을 새로 만들어요.
+         * (morph는 같은 자리의 입력칸을 다시 쓰는데, 이미 친 칸은 글자가 안 바뀌어서
+         *  추가 매수 칸의 "매수가"가 고치기 칸의 "평단"에 남아 보이는 문제가 있었어요)
+         */
+        function switchMode(mode) {
+            const h = store.getHoldings().find(x => x.id === openId);
+            if (!h) return draw();
+            detailMode = mode;
+            editValues = freshEdit(h);
+            tradeValues = freshTrade(h);
             editError = '';
+            tradeError = '';
+            freshDetail();
             draw();
+        }
+
+        /** 펼친 칸의 입력칸을 지워서 다음 그리기 때 새로 만들게 해요 */
+        function freshDetail() {
+            view.querySelectorAll('.pf-item.is-open .pf-trade, .pf-item.is-open .pf-form').forEach(el => el.remove());
+            slot('list').__html = '';   // 같은 HTML이어도 morph가 건너뛰지 않고 다시 맞추게
+        }
+
+        /** 추가 매수·매도 기록 저장 */
+        function saveTrade(mode) {
+            const h = store.getHoldings().find(x => x.id === openId);
+            if (!h) return;
+            const v = readTrade(h, mode);
+            if (v.error) {
+                tradeError = v.error;
+                return draw();
+            }
+            const base = { date: v.date, kind: h.kind, code: h.code, name: h.name, price: v.price, qty: v.qty, ...(v.fx ? { fx: v.fx } : {}) };
+            if (mode === 'buy') {
+                const next = afterBuy(h, v, getFx());
+                store.addTrade({ ...base, side: 'buy' });
+                store.updateHolding(h.id, next);
+                showToast(`추가 매수를 저장했어요 · 평단 ${h.kind === 'us' ? `$${textOf(Math.round(next.avg * 100) / 100)}` : `${textOf(Math.round(next.avg * 100) / 100)}원`}`);
+            } else {
+                const res = sellResult(h, v, store.getSettings(), etfOf, getFx());
+                store.addTrade({ ...base, side: 'sell', qty: res.qty, realized: res.realized, fee: res.fee, tax: res.tax, avg: h.avg });
+                if (res.rest > 0) {
+                    store.updateHolding(h.id, { qty: res.rest });
+                    showToast(`매도를 기록했어요 · 남은 ${textOf(res.rest)}주`);
+                } else {
+                    store.removeHolding(h.id);
+                    openId = null;
+                    showToast(`전량 매도를 기록했어요 · ${withEulReul(h.name)} 보유 종목에서 뺐어요`);
+                }
+            }
+            // 보유 값이 바뀌었으니 모든 탭의 칸을 새 값으로 (고치기 칸에 옛 평단이 남아 있으면 저장할 때 되돌아가요)
+            const now = store.getHoldings().find(x => x.id === h.id);
+            if (now) {
+                tradeValues = freshTrade(now);
+                editValues = freshEdit(now);
+            }
+            tradeError = '';
+            freshDetail();
+            draw();
+        }
+
+        /** 기록 지우기 (보유 종목은 그대로) */
+        async function deleteTrade(id) {
+            const t = store.getTrades().find(x => x.id === id);
+            if (!t) return;
+            const yes = await askConfirm({
+                title: '이 기록을 지울까요?',
+                message: `${t.date} ${t.name} ${SIDE_NAMES[t.side]} 기록이에요.\n기록만 지워요. 보유 수량·평단은 그대로예요.`,
+                ok: '지우기',
+                danger: true,
+            });
+            if (!yes) return;
+            const r = store.removeTrade(id);
+            if (r) setUndo({ type: 'trade', ...r, text: `${t.name} ${SIDE_NAMES[t.side]} 기록을 지웠어요` });
+        }
+
+        function setUndo(u) {
+            removed = u;
+            clearTimeout(undoTimer);
+            undoTimer = setTimeout(() => { removed = null; draw(); }, UNDO_MS);
+            draw();
+        }
+
+        /** 백업 파일을 골랐을 때: 검사 → 확인 → 통째로 바꾸기 */
+        async function loadBackupFile(file) {
+            let b;
+            try {
+                b = await readBackup(file);
+            } catch (err) {
+                return askConfirm({ title: '불러오지 못했어요', message: `${err.message}\n지금 포트폴리오는 그대로예요.`, ok: '확인', cancel: null });
+            }
+            const when = b.savedAt ? new Date(b.savedAt).toLocaleString('ko-KR') : '알 수 없음';
+            const yes = await askConfirm({
+                title: '백업으로 바꿀까요?',
+                message: `지금: ${store.getHoldings().length}종목 · 기록 ${store.getTrades().length}개\n백업: ${b.holdings}종목 · 기록 ${b.trades}개 (${when} 저장)\n지금 포트폴리오는 백업 내용으로 통째로 바뀌어요.`,
+                ok: '바꾸기',
+                danger: true,
+            });
+            if (!yes) return;
+            store.replaceAll(b.data);
+            openId = null;
+            picked = null;
+            removed = null;
+            live.time = 0;
+            showToast(`백업을 불러왔어요 · ${b.holdings}종목`);
+            load();
         }
 
         function add() {
@@ -274,6 +469,9 @@ export default {
             }
             const s = picked;
             store.addHolding({ ...stockOf(s), qty: r.qty, avg: r.avg, buyFx: r.buyFx });
+            // 담기도 매수 기록으로 남겨요 (평단을 매수가로, 날짜는 오늘 — 기록 카드에서 지울 수 있어요)
+            store.addTrade({ date: today(), side: 'buy', kind: s.kind, code: s.code, name: s.name, price: r.avg, qty: r.qty,
+                ...(s.kind === 'us' ? { fx: r.buyFx ?? getFx() } : {}) });
             showToast(`${withEulReul(s.name)} 담았어요`);
             picked = null;
             addValues = {};
@@ -290,18 +488,33 @@ export default {
                 editError = r.error;
                 return draw();
             }
+            // 칸 글자가 처음 채운 글자 그대로면 보유 값을 그대로 써요.
+            // (평단 143,333.333…은 칸에 143,333.3333으로 보여서, 숫자로 비교하면 안 바꿨는데도 달라 보이고 값이 깎여요)
+            const orig = freshEdit(h);
+            if (editValues.avg === orig.avg) r.avg = h.avg;
+            if (editValues.qty === orig.qty) r.qty = h.qty;
+            if (h.kind === 'us' && (editValues.buyFx ?? '') === orig.buyFx) r.buyFx = h.buyFx ?? null;
+            const same = (a, b) => Math.abs((a ?? 0) - (b ?? 0)) < 1e-9;
+            if (same(r.avg, h.avg) && same(r.qty, h.qty) && same(r.buyFx, h.buyFx)) {
+                return showToast('바뀐 값이 없어요');
+            }
+            // 고친 것도 "고침" 기록으로 남겨요 (기록과 보유 수량·평단이 어긋나 보이지 않게, 실현 손익에는 안 들어가요)
+            store.addTrade({
+                date: today(), side: 'edit', kind: h.kind, code: h.code, name: h.name,
+                price: r.avg, qty: r.qty,
+                before: { avg: h.avg, qty: h.qty, buyFx: h.buyFx ?? null },
+                after: { avg: r.avg, qty: r.qty, buyFx: r.buyFx ?? null },
+            });
             store.updateHolding(h.id, { avg: r.avg, qty: r.qty, buyFx: r.buyFx });
-            showToast('저장했어요');
+            showToast('고쳤어요 · 매매 기록에 "고침"으로 남겼어요');
             openId = null;
             draw();
         }
 
         function remove() {
-            removed = store.removeHolding(openId);
+            const r = store.removeHolding(openId);
             openId = null;
-            clearTimeout(undoTimer);
-            undoTimer = setTimeout(() => { removed = null; draw(); }, UNDO_MS);
-            draw();
+            if (r) setUndo({ type: 'holding', ...r, text: `${withEulReul(r.item.name)} 뺐어요` });
         }
 
         function autoFx() {
@@ -316,6 +529,12 @@ export default {
 
         view.addEventListener('input', (e) => {
             const t = e.target;
+            if (t.matches('[data-trade]')) {
+                if (t.type !== 'date') formatInput(t);
+                tradeValues = { ...tradeValues, [t.dataset.trade]: t.value };
+                tradeError = '';
+                return draw();   // 미리 보기 (평단·실현 손익)
+            }
             if (t.matches('[data-sell-qty]')) {
                 formatInput(t);
                 ui.sellQty = { ...ui.sellQty, [t.dataset.sellQty]: t.value };
@@ -343,6 +562,10 @@ export default {
         });
 
         view.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && e.target.matches('[data-trade]')) {
+                e.preventDefault();
+                return saveTrade(detailMode);
+            }
             if (e.key !== 'Enter' || !e.target.closest('.pf-form input')) return;
             e.preventDefault();
             if (e.target.closest('[data-form="add"]')) add();
@@ -359,6 +582,14 @@ export default {
                 draw();
             } else if (t.matches('[data-etf-tax]')) {
                 store.updateHolding(t.dataset.etfTax, { etfTax: t.checked });
+            } else if (t.matches('[data-log-code]')) {
+                ui.logCode = t.value;
+                remember();
+                draw();
+            } else if (t.matches('[data-backup-file]')) {
+                const file = t.files?.[0];
+                t.value = '';   // 같은 파일을 다시 골라도 change가 오게
+                if (file) loadBackupFile(file);
             }
         });
 
@@ -393,8 +624,22 @@ export default {
             if (t('[data-cancel]')) { picked = null; return draw(); }
             if (t('[data-save]')) return save();
             if (t('[data-remove]')) return remove();
+            const mode = t('[data-mode]');
+            if (mode) return switchMode(mode.dataset.mode);
+            const tsave = t('[data-trade-save]');
+            if (tsave) return saveTrade(tsave.dataset.tradeSave);
+            const tdel = t('[data-trade-del]');
+            if (tdel) return deleteTrade(tdel.dataset.tradeDel);
+            const ly = t('[data-log-year]');
+            if (ly) { ui.logYear = ly.dataset.logYear; remember(); return draw(); }
+            if (t('[data-backup-save]')) {
+                downloadBackup();
+                return showToast('백업 파일을 저장했어요');
+            }
+            if (t('[data-backup-load]')) return view.querySelector('[data-backup-file]').click();
             if (t('[data-undo]')) {
-                if (removed) store.restoreHolding(removed);
+                if (removed?.type === 'trade') store.restoreTrade(removed);
+                else if (removed) store.restoreHolding(removed);
                 removed = null;
                 clearTimeout(undoTimer);
                 return draw();
@@ -462,5 +707,15 @@ export default {
         if (store.getHoldings().some(h => h.kind === 'us')) autoFx();
         if (Date.now() - live.time > AUTO_REFRESH_MS) load();
         else draw();
+
+        // 종목 정보에서 "포트폴리오에 담기 / 보기"로 왔으면: 담기 칸을 열거나, 담긴 종목을 펼쳐요
+        const incoming = ctx.received?.payload?.stock;
+        if (incoming) {
+            pick(incoming, true);
+            requestAnimationFrame(() => {
+                const el = view.querySelector('[data-form="add"]') ?? view.querySelector('.pf-item.is-open');
+                el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            });
+        }
     },
 };

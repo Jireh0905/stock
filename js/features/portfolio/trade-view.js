@@ -1,0 +1,202 @@
+/**
+ * portfolio/trade-view.js — 추가 매수·매도 기록 입력칸, 매매 기록·실현 손익 카드, 백업 카드 (HTML만)
+ */
+import { won, wonPrecise } from '../../core/format.js';
+import { dollars } from '../../core/market.js';
+import { escapeHtml } from '../../core/stock-search.js';
+import { krw, signedKrw, kindTag } from './view.js';
+
+const minus = '−';
+const tone = (n) => (Math.round(n) > 0 ? 'up' : Math.round(n) < 0 ? 'down' : 'flat');
+const qtyText = (n) => n.toLocaleString('ko-KR', { maximumFractionDigits: 4 });
+const priceOf = (kind, n) => (kind === 'us' ? `$${dollars(n)}` : `${wonPrecise(n)}원`);
+const neg = (n) => (Math.round(n) ? `${minus}${won(n)}원` : '0원');
+
+/** 펼친 칸 위의 [추가 매수 | 매도 기록 | 고치기] */
+export const DETAIL_MODES = [['buy', '추가 매수'], ['sell', '매도 기록'], ['edit', '고치기']];   // 고치기 = 평단·수량·환율 (기록 없이)
+export function detailTabsHtml(mode) {
+    return `
+        <div class="segmented small pf-mode" role="tablist" aria-label="할 일">
+            ${DETAIL_MODES.map(([k, label]) => `<button type="button" role="tab" data-mode="${k}" aria-selected="${k === mode}">${label}</button>`).join('')}
+        </div>`;
+}
+
+/** 입력칸 하나 (data-trade="이름") */
+function field(name, label, value, { unit = '', prefix = '', int = false, placeholder = '', type = 'text', hint = '' } = {}) {
+    const mode = type === 'date' ? '' : `inputmode="${int ? 'numeric' : 'decimal'}"`;
+    return `
+        <label class="field">
+            <span class="field-label">${label}</span>
+            <span class="input-wrap${prefix ? ' prefix' : ''}">${prefix ? `<span class="prefix-unit">${prefix}</span>` : ''}<input
+                data-trade="${name}" type="${type}" ${mode} ${int ? 'data-int' : ''} autocomplete="off"
+                placeholder="${escapeHtml(placeholder)}" value="${escapeHtml(value ?? '')}">${unit ? `<span class="unit">${unit}</span>` : ''}</span>
+            ${hint}
+        </label>`;
+}
+
+/** 가격 칸 (국내 원, 미국 $) */
+const priceField = (h, label, v) => (h.kind === 'us'
+    ? field('price', label, v, { prefix: '$' })
+    : field('price', label, v, { unit: '원' }));
+
+/**
+ * 추가 매수 칸 + 미리 보기
+ * @param {object} h - 보유 종목
+ * @param {object} v - 칸 글자 { date, price, qty, fx }
+ * @param {{ qty, avg, buyFx } | null} after - trade.afterBuy 결과 (칸이 덜 찼으면 null)
+ * @param {{ error: string, fx: number }} opt
+ */
+export function buyFormHtml(h, v, after, { error, fx }) {
+    const us = h.kind === 'us';
+    const oldFx = h.buyFx > 0 ? h.buyFx : fx;
+    return `
+        <div class="pf-trade" data-trade-form="buy">
+            <div class="grid-2">
+                ${priceField(h, '매수가', v.price)}
+                ${field('qty', '매수 수량', v.qty, { unit: '주', int: !us, placeholder: '10' })}
+            </div>
+            <div class="grid-2">
+                ${field('date', '날짜', v.date, { type: 'date' })}
+                ${us ? field('fx', '매수 환율', v.fx, { unit: '원', placeholder: wonPrecise(fx) }) : ''}
+            </div>
+            ${after ? `
+                <ul class="rows rows-tight pf-preview">
+                    <li><span>평단</span><span>${priceOf(h.kind, h.avg)} → <b>${priceOf(h.kind, after.avg)}</b></span></li>
+                    <li><span>수량</span><span>${qtyText(h.qty)}주 → <b>${qtyText(after.qty)}주</b></span></li>
+                    ${us ? `<li><span>매수 환율 (가중평균)</span><span>${wonPrecise(oldFx)}원 → <b>${wonPrecise(after.buyFx)}원</b></span></li>` : ''}
+                </ul>` : ''}
+            ${error ? `<p class="pf-error" role="alert">${error}</p>` : ''}
+            <button type="button" class="save-btn" data-trade-save="buy">추가 매수 저장</button>
+        </div>`;
+}
+
+/**
+ * 매도 기록 칸 + 미리 보기
+ * @param {object|null} res - trade.sellResult 결과 (칸이 덜 찼으면 null)
+ */
+export function sellFormHtml(h, v, res, { error, fx }) {
+    const us = h.kind === 'us';
+    return `
+        <div class="pf-trade" data-trade-form="sell">
+            <div class="grid-2">
+                ${priceField(h, '매도가', v.price)}
+                ${field('qty', '매도 수량', v.qty, { unit: '주', int: !us, placeholder: `전량 ${qtyText(h.qty)}` })}
+            </div>
+            <div class="grid-2">
+                ${field('date', '날짜', v.date, { type: 'date' })}
+                ${us ? field('fx', '매도 환율', v.fx, { unit: '원', placeholder: wonPrecise(fx) }) : ''}
+            </div>
+            ${res ? `
+                <ul class="rows rows-tight pf-preview">
+                    <li><span>실현 손익 ${us ? '<small>(수수료 뺀 세전, 양도세는 1년 치 합산)</small>' : '<small>(수수료·세금 뺀 뒤)</small>'}</span>
+                        <span class="tone-${tone(res.realized)}"><b>${signedKrw(res.realized)}</b></span></li>
+                    <li class="sub"><span>수수료</span><span>${neg(res.fee)}</span></li>
+                    ${res.tax ? `<li class="sub"><span>${res.line.etfTax ? '거래세·과세 ETF 세금' : '거래세'}</span><span>${neg(res.tax)}</span></li>` : ''}
+                    <li><span>남는 수량</span><span>${res.rest > 0 ? `${qtyText(res.rest)}주 (평단 그대로)` : '<b>0주 → 보유 종목에서 빠져요</b>'}</span></li>
+                </ul>` : ''}
+            ${error ? `<p class="pf-error" role="alert">${error}</p>` : ''}
+            <button type="button" class="save-btn" data-trade-save="sell">매도 기록 저장</button>
+        </div>`;
+}
+
+/* ---------- 매매 기록 · 실현 손익 카드 ---------- */
+
+/**
+ * @param {Array} trades - 보여줄 기록 (이미 걸러서 최근 것부터)
+ * @param {{ year: string, code: string, years: string[], codes: Array<[string, string]>, sum: object, usTax: number, manual: number, total: number }} st
+ *   sum: trade.realizedOf (고른 해), usTax: 고른 해 미국 예상 양도세 (직접 입력 포함, 올해만), manual: 직접 넣은 올해 해외 실현 손익
+ */
+export function logHtml(trades, st) {
+    const thisYear = String(new Date().getFullYear());
+    const yearBtn = (y, label) => `<button type="button" data-log-year="${y}" aria-pressed="${st.year === y}">${label}</button>`;
+    return `
+        <section class="card pf-log">
+            <div class="pf-card-head">
+                <h2 class="card-title">매매 기록 · 실현 손익 <span class="card-title-note">${st.total}개</span></h2>
+                <div class="pf-sort" role="group" aria-label="연도">
+                    ${st.years.map(y => yearBtn(y, y === thisYear ? '올해' : `${y}년`)).join('')}${yearBtn('all', '전체')}
+                </div>
+            </div>
+            <ul class="rows rows-tight pf-realized-sum">
+                <li><span>${st.year === 'all' ? '전체' : st.year === thisYear ? '올해' : `${st.year}년`} 실현 손익 · 국내 <small>(세후)</small></span>
+                    <span class="tone-${tone(st.sum.kr)}">${signedKrw(st.sum.kr)}</span></li>
+                <li><span>미국 <small>(세전)</small></span><span class="tone-${tone(st.sum.us)}">${signedKrw(st.sum.us)}</span></li>
+                ${st.year === thisYear ? `
+                    ${st.manual ? `<li class="sub"><span>+ 직접 넣은 올해 해외 손익 (지금 팔면?)</span><span>${signedKrw(st.manual)}</span></li>` : ''}
+                    <li class="sub"><span>올해 미국 예상 양도세 (공제 뒤 22%)</span><span>${krw(st.usTax)}</span></li>` : ''}
+            </ul>
+            ${st.codes.length > 1 ? `
+                <label class="pf-log-filter">
+                    <span>종목</span>
+                    <select data-log-code>
+                        <option value="">전체 종목</option>
+                        ${st.codes.map(([key, name]) => `<option value="${escapeHtml(key)}" ${st.code === key ? 'selected' : ''}>${escapeHtml(name)}</option>`).join('')}
+                    </select>
+                </label>` : ''}
+            ${trades.length ? `<ul class="pf-log-list">${trades.map(tradeHtml).join('')}</ul>`
+                : '<p class="mk-msg">기록이 없어요. 담기·추가 매수·매도 기록을 하면 여기에 쌓여요.</p>'}
+            <p class="pf-foot-note">기록을 지워도 보유 수량·평단은 그대로예요 (기록만 지워요). [고치기]로 바꾼 평단·수량은 "고침"으로 남아요 (실현 손익에는 안 들어가요).</p>
+        </section>`;
+}
+
+const SIDE = { buy: '매수', sell: '매도', edit: '고침' };
+
+/** 고침 기록 한 줄: "평단 150,000원 → 140,000원 · 20주 → 25주 · 환율 1,300 → 1,350원" (바뀐 것만) */
+function editText(t) {
+    const b = t.before ?? {};
+    const a = t.after ?? {};
+    const parts = [];
+    if (b.avg !== a.avg) parts.push(`평단 ${priceOf(t.kind, b.avg)} → ${priceOf(t.kind, a.avg)}`);
+    if (b.qty !== a.qty) parts.push(`${qtyText(b.qty)}주 → ${qtyText(a.qty)}주`);
+    if (t.kind === 'us' && (b.buyFx ?? null) !== (a.buyFx ?? null)) {
+        const fx = (n) => (n ? `${wonPrecise(n)}원` : '기준 환율');
+        parts.push(`매수 환율 ${fx(b.buyFx)} → ${fx(a.buyFx)}`);
+    }
+    return parts.join(' · ') || '바뀐 값 없음';
+}
+
+function tradeHtml(t) {
+    const buy = t.side === 'buy';
+    if (t.side === 'edit') {
+        return `
+        <li>
+            <div class="pf-log-main">
+                <span class="pf-log-date">${escapeHtml(t.date?.slice(2).replace(/-/g, '.') ?? '')}</span>
+                <span class="pf-log-side is-edit">고침</span>
+                <span class="pf-log-name">${kindTag(t.kind)}${escapeHtml(t.name)}</span>
+                <button type="button" class="pf-log-del" data-trade-del="${t.id}" aria-label="${escapeHtml(t.name)} 고침 기록 지우기">✕</button>
+            </div>
+            <div class="pf-log-sub"><span>${editText(t)}</span></div>
+        </li>`;
+    }
+    return `
+        <li>
+            <div class="pf-log-main">
+                <span class="pf-log-date">${escapeHtml(t.date?.slice(2).replace(/-/g, '.') ?? '')}</span>
+                <span class="pf-log-side is-${t.side}">${SIDE[t.side]}</span>
+                <span class="pf-log-name">${kindTag(t.kind)}${escapeHtml(t.name)}</span>
+                <button type="button" class="pf-log-del" data-trade-del="${t.id}" aria-label="${escapeHtml(t.name)} 기록 지우기">✕</button>
+            </div>
+            <div class="pf-log-sub">
+                <span>${priceOf(t.kind, t.price)} × ${qtyText(t.qty)}주${t.fx ? ` · 환율 ${wonPrecise(t.fx)}원` : ''}</span>
+                ${buy ? '' : `<span class="tone-${tone(t.realized ?? 0)}">${signedKrw(t.realized ?? 0)}</span>`}
+            </div>
+        </li>`;
+}
+
+/* ---------- 백업 카드 ---------- */
+
+export function backupHtml({ holdings, trades }) {
+    return `
+        <section class="card pf-backup">
+            <h2 class="card-title">백업 · 옮기기</h2>
+            <p class="pf-sell-lead">보유 종목 ${holdings}개·매매 기록 ${trades}개·설정을 파일(JSON) 하나로 저장해요. 메모장으로 열어 볼 수 있어요.
+                휴대폰 ↔ PC처럼 다른 기기·브라우저로 옮길 때 그 파일을 불러오면 돼요.</p>
+            <div class="pf-form-btns pf-backup-btns">
+                <button type="button" class="ghost-btn" data-backup-load>불러오기</button>
+                <button type="button" class="save-btn" data-backup-save ${holdings || trades ? '' : 'disabled'}>백업 파일 저장</button>
+            </div>
+            <input type="file" accept=".json,application/json" data-backup-file hidden>
+            <p class="pf-foot-note">불러오면 지금 포트폴리오를 백업 내용으로 <b>통째로 바꿔요</b> (합치지 않아요). 바꾸기 전에 확인창이 떠요.</p>
+        </section>`;
+}

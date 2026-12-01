@@ -170,11 +170,11 @@ export function chartHtml(ev, { tab, by }) {
 
 /**
  * @param {object} ev - calc.evaluate 결과
- * @param {{ rows: Array, sort: string, openId: string | null, formValues: object, formError: string, fx: number, etfOf: Function, etfRate: number }} opt
+ * @param {{ rows: Array, sort: string, openId: string | null, fx: number, etfOf: Function, etfRate: number, detailBody: Function }} opt
  *   rows: 보여줄 순서로 정렬한 줄 (calc.sortRows)
  *   etfOf(h): 국내 종목의 ETF·과세 여부 (etf-tax.js etfTaxOf), etfRate: 과세 ETF 세율(%)
  */
-export function listHtml(ev, { rows, sort, openId, formValues, formError, fx, etfOf, etfRate }) {
+export function listHtml(ev, { rows, sort, openId, fx, etfOf, etfRate, detailBody }) {
     return `
         <section class="card pf-list">
             <div class="pf-card-head">
@@ -183,11 +183,11 @@ export function listHtml(ev, { rows, sort, openId, formValues, formError, fx, et
                     ${SORTS.map(([k, label]) => `<button type="button" data-sort="${k}" aria-pressed="${k === sort}">${label}</button>`).join('')}
                 </div>
             </div>
-            <ul class="pf-items">${rows.map(r => itemHtml(r, r.h.id === openId, formValues, formError, fx, etfOf, etfRate)).join('')}</ul>
+            <ul class="pf-items">${rows.map(r => itemHtml(r, r.h.id === openId, fx, etfOf, etfRate, detailBody)).join('')}</ul>
         </section>`;
 }
 
-function itemHtml(r, open, formValues, formError, fx, etfOf, etfRate) {
+function itemHtml(r, open, fx, etfOf, etfRate, detailBody) {
     const h = r.h;
     const today = r.noQuote ? '<span class="pf-noquote">시세 없음</span>'
         : `<span class="tone-${tone(r.price - r.prev)}">${pct(r.todayRate)}</span>`;
@@ -208,7 +208,7 @@ function itemHtml(r, open, formValues, formError, fx, etfOf, etfRate) {
                     <span class="pf-weight">비중 ${r.weight.toFixed(1)}%</span>
                 </span>
             </button>
-            ${open ? detailHtml(r, formValues, formError, fx, r.us ? null : etfOf(h), etfRate) : ''}
+            ${open ? detailHtml(r, r.us ? null : etfOf(h), etfRate, detailBody) : ''}
         </li>`;
 }
 
@@ -231,8 +231,11 @@ function etfTaxHtml(h, info, etfRate) {
         </div>`;
 }
 
-/** 펼친 칸: (미국) 달러 기준·환차익 나누기 / (국내 ETF) 과세 체크칸 + 고치기 입력칸 + 종목 정보 */
-function detailHtml(r, formValues, formError, fx, etfInfo, etfRate) {
+/**
+ * 펼친 칸: (미국) 달러 기준·환차익 나누기 / (국내 ETF) 과세 체크칸 + [추가 매수 | 매도 기록 | 고치기] + 종목 정보
+ * @param {(r) => string} detailBody - 탭과 입력칸 (index.js가 지금 고른 탭으로 만들어요)
+ */
+function detailHtml(r, etfInfo, etfRate, detailBody) {
     const h = r.h;
     const usRows = r.us ? `
         <ul class="rows rows-tight pf-detail-rows">
@@ -246,7 +249,7 @@ function detailHtml(r, formValues, formError, fx, etfInfo, etfRate) {
         <div class="pf-detail">
             ${usRows}
             ${etfTaxHtml(h, etfInfo, etfRate)}
-            ${formHtml(h, formValues, { mode: 'edit', fx, error: formError })}
+            ${detailBody(r)}
             <button type="button" class="pf-link" data-open-stock="${h.id}">${escapeHtml(h.name)} 종목 정보 보기 →</button>
         </div>`;
 }
@@ -260,8 +263,9 @@ export const emptyHtml = () => `
         <p>위에서 국내·미국 종목을 검색해서 평단가와 수량을 넣으면 담겨요.<br>국내와 미국 종목을 한 포트폴리오에 함께 담을 수 있어요.</p>
     </section>`;
 
-export const undoHtml = (name) => `
+/** @param {string} text - "삼성전자를 뺐어요" / "애플 매도 기록을 지웠어요" */
+export const undoHtml = (text) => `
     <div class="pf-undo" role="status">
-        <span>${escapeHtml(withEulReul(name))} 뺐어요</span>
+        <span>${escapeHtml(text)}</span>
         <button type="button" class="mini-btn" data-undo>되돌리기</button>
     </div>`;

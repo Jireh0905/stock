@@ -48,11 +48,13 @@ export function setupDrawer({ onReset, onDeviceClear }) {
         if (yes) onReset();
     });
     $('deviceClearBtn').addEventListener('click', async () => {
+        if (!portfolio.hasData()) return;
         const n = portfolio.holdingCount();
-        if (!n) return;
+        const t = portfolio.tradeCount();
+        const what = [n && `${n}종목`, t && `매매 기록 ${t}개`].filter(Boolean).join('과 ');
         const yes = await askConfirm({
             title: '기기 저장 데이터를 지울까요?',
-            message: `이 기기에 저장한 포트폴리오 ${n}종목을 지워요.\n지우면 되돌릴 수 없어요.`,
+            message: `이 기기에 저장한 포트폴리오 ${what}을 지워요.\n지우면 되돌릴 수 없어요. (필요하면 먼저 포트폴리오 → 백업 파일 저장)`,
             ok: '지우기',
             danger: true,
         });

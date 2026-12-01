@@ -21,6 +21,7 @@ import { won, clockTime } from '../../core/format.js';
 import { fixed, sign, tone, arrow, row, titleHtml, rangeHtml, linksCard } from './parts.js';
 import { usPriceCard, usValueCard, usChartCard, usTitle, mountUsChart, usd } from './us-view.js';
 import { analystCard, growthCard, perfCard, financialsCard, finBody, insightWaitingCard } from './insight-view.js';
+import { portfolioLinkHtml } from './portfolio-link.js';
 
 /** 장중에 이 화면을 보고 있으면 이 간격으로 시세를 다시 받아요 */
 const AUTO_REFRESH_MS = 30 * 1000;
@@ -311,11 +312,11 @@ export default {
             } else if (us) {
                 put(slot('price'), usPriceCard(stock, q));
                 put(slot('value'), usValueCard(stock, q.data));
-                put(slot('links'), linksCard(q.data, usd, '해외 주식'));
+                put(slot('links'), linksCard(q.data, usd, '해외 주식') + portfolioLinkHtml(stock, q.data.price));
             } else {
                 put(slot('price'), priceCard(stock, q));
                 put(slot('value'), valueCard(stock, q.data));
-                put(slot('links'), linksCard(q.data, (n) => `${won(n)}원`, '국내 주식'));
+                put(slot('links'), linksCard(q.data, (n) => `${won(n)}원`, '국내 주식') + portfolioLinkHtml(stock, q.data.price));
             }
             drawInsight(q);
             if (us) {
@@ -419,6 +420,8 @@ export default {
                 remember();
                 return draw();
             }
+            // 포트폴리오에 담기 / 보기: 포트폴리오로 종목을 넘겨요 (담겨 있으면 그 종목을 펼쳐요)
+            if (e.target.closest('[data-portfolio]') && stock) return ctx.sendTo('portfolio', { stock });
             const send = e.target.closest('[data-send]');
             if (send && quote?.data) sendTo(send.dataset.send, quote.data);
         });

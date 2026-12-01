@@ -11,13 +11,16 @@
  * 저장 모양 (version이 바뀌면 load에서 옮겨 적어요)
  *   {
  *     version: 1,
- *     portfolios: [{ id, name, holdings: [보유 종목] }],   ← 지금은 하나만 써요 (여러 개는 나중에 화면만 추가)
+ *     portfolios: [{ id, name, holdings: [보유 종목], trades: [매매 기록] }],   ← 지금은 하나만 써요 (여러 개는 나중에 화면만 추가)
  *     quotes: { 'kr:005930': { price, prev, open, session, tradedAt, delay, time } },   ← 마지막 시세 (오프라인일 때 지난 값)
  *     settings: { commKr, commUs, taxKr, usTax, usDeduction, etfTax, realizedUs, realizedYear },   ← 매도 시뮬레이션 설정 (바꾼 것만)
  *   }
  *   보유 종목 = { id, kind: 'kr' | 'us', code, name, market?(국내 K·Q·E), exchange?·type?·en?(미국),
  *               qty, avg (국내 원 / 미국 달러), buyFx (미국 매수 환율, null이면 기준 환율), addedAt,
  *               etfTax?(국내 ETF: 과세 ETF인지 사용자가 바꾼 값, 없으면 자동 — features/portfolio/etf-tax.js) }
+ *   매매 기록 = { id, date: '2026-12-01', side: 'buy' | 'sell' | 'edit'(고침), kind, code, name, price, qty, fx?(미국 환율),
+ *               before?·after?(고침: { avg, qty, buyFx } 바꾸기 전·뒤),
+ *               realized?(매도: 실현 손익 원 — 국내는 수수료·세금 뺀 뒤, 미국은 수수료만 뺀 세전), fee?, tax?, at }
  */
 const KEY = 'stockTools.portfolio';
 /** 저장 이름 (안내 문구에 보여줘요. 파일이 아니라 브라우저 저장소 안의 이름이에요) */
@@ -28,7 +31,7 @@ const listeners = new Set();
 /** localStorage를 쓸 수 있는지 (사생활 보호 모드·저장 막힘이면 false → 이 창에서만 기억) */
 let persistent = true;
 
-const empty = () => ({ version: VERSION, portfolios: [{ id: 'main', name: '내 포트폴리오', holdings: [] }], quotes: {}, settings: {} });
+const empty = () => ({ version: VERSION, portfolios: [{ id: 'main', name: '내 포트폴리오', holdings: [], trades: [] }], quotes: {}, settings: {} });
 
 function load() {
     try {
@@ -38,6 +41,7 @@ function load() {
         if (saved?.version !== VERSION || !Array.isArray(saved.portfolios) || !saved.portfolios.length) return empty();
         saved.quotes ??= {};
         saved.settings ??= {};
+        saved.portfolios.forEach(p => { p.trades ??= []; });
         return saved;
     } catch {
         persistent = false;
@@ -112,6 +116,37 @@ export function restoreHolding({ item, index }) {
     persist();
 }
 
+/* ---------- 매매 기록 ---------- */
+
+/** 매매 기록 (오래된 것부터 저장, 화면에서 최근 것부터 보여줘요) */
+export const getTrades = () => main().trades;
+
+/** 기록 남기기 @returns 남긴 기록 */
+export function addTrade(t) {
+    const item = { ...t, id: `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, at: Date.now() };
+    main().trades.push(item);
+    persist();
+    return item;
+}
+
+/** 기록 지우기 (보유 종목은 그대로) @returns { item, index } (되돌리기용) 또는 null */
+export function removeTrade(id) {
+    const list = main().trades;
+    const index = list.findIndex(x => x.id === id);
+    if (index < 0) return null;
+    const [item] = list.splice(index, 1);
+    persist();
+    return { item, index };
+}
+
+/** 지운 기록 되돌리기 */
+export function restoreTrade({ item, index }) {
+    const list = main().trades;
+    if (list.some(x => x.id === item.id)) return;
+    list.splice(Math.min(index, list.length), 0, item);
+    persist();
+}
+
 /* ---------- 마지막 시세 ---------- */
 
 export const quoteKey = (kind, code) => `${kind}:${code}`;
@@ -163,11 +198,36 @@ export function resetSettings() {
 
 /* ---------- 기기 저장 데이터 ---------- */
 
-/** 기기에 남길 게 있는지 (보유 종목이 하나라도 있으면) */
-export const hasData = () => state.portfolios.some(p => p.holdings.length > 0);
+/** 기기에 남길 게 있는지 (보유 종목이나 매매 기록이 하나라도 있으면) */
+export const hasData = () => state.portfolios.some(p => p.holdings.length > 0 || p.trades?.length > 0);
+
+/** 매매 기록 수 (삭제 확인창 문구용) */
+export const tradeCount = () => state.portfolios.reduce((n, p) => n + (p.trades?.length ?? 0), 0);
 
 /** 보유 종목 수 (삭제 확인창 문구용) */
 export const holdingCount = () => state.portfolios.reduce((n, p) => n + p.holdings.length, 0);
+
+/* ---------- 백업 파일 (features/portfolio/backup.js가 파일로 만들고 읽어요) ---------- */
+
+/** 백업에 넣을 것: 보유 종목·매매 기록·설정 (시세는 다시 받으면 돼서 빼요) */
+export function exportData() {
+    return {
+        version: VERSION,
+        portfolios: state.portfolios.map(p => ({ id: p.id, name: p.name, holdings: p.holdings, trades: p.trades ?? [] })),
+        settings: state.settings ?? {},
+    };
+}
+
+/** 백업으로 통째로 바꾸기 (검사는 backup.js가 먼저 해요) */
+export function replaceAll(data) {
+    state = {
+        version: VERSION,
+        portfolios: data.portfolios.map(p => ({ id: p.id, name: p.name, holdings: p.holdings, trades: p.trades ?? [] })),
+        quotes: {},
+        settings: data.settings ?? {},
+    };
+    persist();
+}
 
 /** 이 기기에 저장한 포트폴리오를 모두 지워요 (메뉴 → 기기 저장 데이터 삭제) */
 export function clearAll() {

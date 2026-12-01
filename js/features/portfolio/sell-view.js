@@ -98,6 +98,7 @@ function usTaxHtml(u, st) {
             <ul class="rows rows-tight">
                 ${row('이번에 파는 해외 손익 (수수료 뺀 뒤)', signedKrw(u.net))}
                 ${row('+ 올해 이미 실현한 해외 손익', signedKrw(u.realized))}
+                ${st.recordedUs ? row('그중 매매 기록의 미국 매도', signedKrw(st.recordedUs), 'sub') : ''}
                 ${row('− 기본 공제', neg(u.deduction))}
                 ${row('= 과세표준', krw(u.base), 'divider')}
                 ${row(`× 세율 ${wonPrecise(u.rate)}%`, `올해 세금 ${krw(u.taxYear)}`)}
@@ -105,7 +106,7 @@ function usTaxHtml(u, st) {
                 ${row('이번 매도로 늘어나는 세금', krw(u.tax), 'pf-strong')}
             </ul>
             <label class="field pf-realized">
-                <span class="field-label">올해 이미 실현한 해외 손익 <span class="field-optional">선택</span></span>
+                <span class="field-label">올해 이 앱 밖에서 실현한 해외 손익 <span class="field-optional">선택</span></span>
                 <span class="pf-realized-row">
                     <span class="segmented small" role="group" aria-label="이익 또는 손실">
                         <button type="button" data-realized-sign="+" aria-selected="${!st.realizedLoss}">이익</button>
@@ -114,7 +115,7 @@ function usTaxHtml(u, st) {
                     <span class="input-wrap"><input data-realized inputmode="numeric" data-int autocomplete="off" placeholder="0"
                         value="${escapeHtml(st.realizedText)}"><span class="unit">원</span></span>
                 </span>
-                <span class="hint">올해 이미 판 해외 주식의 손익 합계(수수료 뺀 뒤)예요. 공제·세금을 함께 계산해요. 해가 바뀌면 0으로 돌아가요.</span>
+                <span class="hint">매매 기록에 남긴 미국 매도는 자동으로 더해져요. 여기에는 기록하지 않고 판 몫(수수료 뺀 손익 합계)만 넣어요. 해가 바뀌면 0으로 돌아가요.</span>
             </label>
         </div>`;
 }
