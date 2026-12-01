@@ -11,6 +11,7 @@
  *   trade.js / trade-view.js .. 추가 매수·매도 기록, 매매 기록·실현 손익 카드
  *   backup.js ................. 백업 파일 저장·불러오기
  *   history.js / history-view.js / perf-data.js .. 자산 추이 (날마다 기록) · 지금 구성 그대로였다면 (가정 성과, 코스피·S&P500 비교)
+ *   dividend.js / dividend-view.js ................ 예상 연 배당금 (세전·세후·수익률·월별 추정)
  *   index.js .................. 화면 연결 · 시세 받기 · 자동 갱신 (이 파일)
  *
  * 시세: 국내는 네이버(core/naver.js, 모든 종목 한 번에), 미국은 트레이딩뷰(15분 지연, 한 번에).
@@ -48,6 +49,8 @@ import { downloadBackup, readBackup } from './backup.js';
 import { snapshotOf, inRange, whatIf, PERIODS, MODES, RANGES } from './history.js';
 import { historyHtml } from './history-view.js';
 import { loadPerf, perfFor, tickerOf, BENCH } from './perf-data.js';
+import { dividendsOf } from './dividend.js';
+import { dividendHtml } from './dividend-view.js';
 
 const AUTO_REFRESH_MS = 30 * 1000;
 /** 매매 기록 종류 이름 */
@@ -114,6 +117,7 @@ export default {
                         <div data-slot="summary"></div>
                         <div data-slot="chart"></div>
                         <div data-slot="history"></div>
+                        <div data-slot="dividend"></div>
                         <div data-slot="log"></div>
                     </div>
                     <div class="pf-col">
@@ -138,6 +142,7 @@ export default {
             logCode: ctx.inputs?.logCode ?? '',                                     // 매매 기록: 고른 종목 ('kr:005930', '' = 전체)
             histMode: MODES.some(m => m[0] === ctx.inputs?.histMode) ? ctx.inputs.histMode : 'value',   // 자산 추이: 평가금액·손익·수익률
             histRange: RANGES.some(r => r[0] === ctx.inputs?.histRange) ? ctx.inputs.histRange : '3m',  // 자산 추이: 기간
+            divTab: ctx.inputs?.divTab === 'month' ? 'month' : 'stock',                                   // 예상 배당: 종목별·월별
         };
         const remember = () => ctx.saveInputs({ ...ui });
         // 올해 실현한 해외 손익 칸 (부호는 [이익 | 손실] 버튼, 칸에는 크기만)
@@ -242,6 +247,7 @@ export default {
             }
             if (!holdings.length) morph(slot('sell'), '');
             drawHistory();
+            drawDividend();
             drawLog();
             morph(slot('backup'), backupHtml({ holdings: holdings.length, trades: store.getTrades().length }));
             morph(slot('undo'), removed ? undoHtml(removed.text) : '');
@@ -274,6 +280,21 @@ export default {
                 whatIf: holdings.length ? wi : [], bench, fxMissing,
                 perfStatus: holdings.length ? (c?.status ?? 'loading') : 'none',
             }));
+        };
+
+        /** 예상 배당 카드 (배당 자료는 가정 성과와 같은 트레이딩뷰 요청으로 받아요) */
+        const drawDividend = () => {
+            const holdings = store.getHoldings();
+            if (!holdings.length) return morph(slot('dividend'), '');
+            const c = perfFor([...new Set(perfTickers())].sort().join(','));
+            const settings = store.getSettings();
+            const fx = getFx();
+            // 국내 주식은 네이버 주당 배당금으로도 계산할 수 있어서, 트레이딩뷰를 못 받아도(받는 중이어도) 보여줘요
+            const tv = c?.status === 'ok' ? c.perf : null;
+            const res = tv || holdings.every(h => h.kind === 'kr' && h.market !== 'E')
+                ? dividendsOf(evaluate(holdings, store.getQuotes(), fx).rows, store.getQuotes(), tv, tickerOf, fx, settings)
+                : null;
+            morph(slot('dividend'), dividendHtml(res, { tab: ui.divTab, status: c?.status ?? 'loading', settings }));
         };
 
         /** 매매 기록 · 실현 손익 카드 */
@@ -323,6 +344,7 @@ export default {
                 for (const d of krRes.value.items) {
                     fresh[store.quoteKey('kr', d.code)] = {
                         price: d.price, prev: d.prev, open: d.open, session: d.session ?? null,
+                        dps: d.dps ?? null,   // 주당 배당금 (최근 결산, 원) — 예상 배당에 써요 (ETF는 비어 있어요)
                         tradedAt: d.tradedAt ?? null, time: krRes.value.time,
                     };
                 }
@@ -670,6 +692,8 @@ export default {
             if (tsave) return saveTrade(tsave.dataset.tradeSave);
             const tdel = t('[data-trade-del]');
             if (tdel) return deleteTrade(tdel.dataset.tradeDel);
+            const dt = t('[data-div-tab]');
+            if (dt) { ui.divTab = dt.dataset.divTab; remember(); return draw(); }
             const hm = t('[data-hist-mode]');
             if (hm) { ui.histMode = hm.dataset.histMode; remember(); return draw(); }
             const hr = t('[data-hist-range]');

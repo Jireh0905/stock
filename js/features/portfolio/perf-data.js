@@ -4,11 +4,13 @@
  *   기간 수익률: 트레이딩뷰 scanner 'global' 한 번에 (국내 'KRX:005930', 미국 'NASDAQ:AAPL', 코스피 'KRX:KOSPI', S&P500 'SP:SPX')
  *                %라서 통화와 상관없어요. 종목 정보의 "기간별 수익률"과 같은 칸이에요.
  *   환율: 유럽중앙은행(Frankfurter) 달러-원 1년 치 (미국 종목의 그때 환율)
+ *   배당: 같은 요청에 배당 칸(최근 12개월 배당 수익률·지급 주기·지급일)도 같이 받아요 → 예상 배당 (dividend.js)
  * 둘 다 키 없이 브라우저에서 받을 수 있어요 (CORS 허용). 10분 동안 기억해요.
  */
 import { scan } from '../../core/tradingview.js';
 import { netFetch } from '../../core/network.js';
 import { PERIODS } from './history.js';
+import { DIV_COLS } from './dividend.js';
 
 const MAX_AGE = 10 * 60 * 1000;
 export const BENCH = [['KRX:KOSPI', '코스피'], ['SP:SPX', 'S&P500']];
@@ -43,7 +45,7 @@ export async function loadPerf(tickers, onDone, force = false) {
     if (!key) return;
     if (!force && cache?.key === key && (cache.status === 'loading' || (cache.status === 'ok' && Date.now() - cache.time < MAX_AGE))) return;
     cache = { ...(cache?.key === key ? cache : {}), key, status: 'loading' };
-    const cols = PERIODS.map(p => p[2]);
+    const cols = [...PERIODS.map(p => p[2]), ...DIV_COLS];
     const [perfRes, fxRes] = await Promise.allSettled([
         scan([...key.split(','), ...BENCH.map(b => b[0])], cols, 'global'),
         loadFxRows(),

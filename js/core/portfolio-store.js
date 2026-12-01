@@ -206,6 +206,8 @@ export const DEFAULT_SETTINGS = {
     usTax: 22,            // 해외 양도소득세 (지방소득세 포함)
     usDeduction: 2500000, // 해외 양도소득 기본 공제 (1년)
     realizedUs: 0,        // 올해 이미 실현한 해외 손익 (원)
+    divTaxKr: 15.4,       // 국내 배당소득세 (예상 배당)
+    divTaxUs: 15,         // 미국 배당 원천징수 (한미 조세조약, 국내 추가 없음)
 };
 
 const thisYear = () => new Date().getFullYear();
