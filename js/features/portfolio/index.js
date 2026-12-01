@@ -10,6 +10,7 @@
  *   etf-tax.js ................ 국내 ETF 과세 자동 분류 (네이버 ETF 분류 번호 + 이름)
  *   trade.js / trade-view.js .. 추가 매수·매도 기록, 매매 기록·실현 손익 카드
  *   backup.js ................. 백업 파일 저장·불러오기
+ *   history.js / history-view.js / perf-data.js .. 자산 추이 (날마다 기록) · 지금 구성 그대로였다면 (가정 성과, 코스피·S&P500 비교)
  *   index.js .................. 화면 연결 · 시세 받기 · 자동 갱신 (이 파일)
  *
  * 시세: 국내는 네이버(core/naver.js, 모든 종목 한 번에), 미국은 트레이딩뷰(15분 지연, 한 번에).
@@ -44,6 +45,9 @@ import { askConfirm } from '../../core/confirm-dialog.js';
 import { afterBuy, sellResult, today, realizedOf } from './trade.js';
 import { detailTabsHtml, buyFormHtml, sellFormHtml, logHtml, backupHtml } from './trade-view.js';
 import { downloadBackup, readBackup } from './backup.js';
+import { snapshotOf, inRange, whatIf, PERIODS, MODES, RANGES } from './history.js';
+import { historyHtml } from './history-view.js';
+import { loadPerf, perfFor, tickerOf, BENCH } from './perf-data.js';
 
 const AUTO_REFRESH_MS = 30 * 1000;
 /** 매매 기록 종류 이름 */
@@ -109,6 +113,7 @@ export default {
                     <div class="pf-col">
                         <div data-slot="summary"></div>
                         <div data-slot="chart"></div>
+                        <div data-slot="history"></div>
                         <div data-slot="log"></div>
                     </div>
                     <div class="pf-col">
@@ -131,6 +136,8 @@ export default {
             sellQty: ctx.inputs?.sellQty ?? {},                                     // 매도 수량 글자 (비우면 전량)
             logYear: ctx.inputs?.logYear ?? String(new Date().getFullYear()),        // 매매 기록: 고른 해 ('all' = 전체)
             logCode: ctx.inputs?.logCode ?? '',                                     // 매매 기록: 고른 종목 ('kr:005930', '' = 전체)
+            histMode: MODES.some(m => m[0] === ctx.inputs?.histMode) ? ctx.inputs.histMode : 'value',   // 자산 추이: 평가금액·손익·수익률
+            histRange: RANGES.some(r => r[0] === ctx.inputs?.histRange) ? ctx.inputs.histRange : '3m',  // 자산 추이: 기간
         };
         const remember = () => ctx.saveInputs({ ...ui });
         // 올해 실현한 해외 손익 칸 (부호는 [이익 | 손실] 버튼, 칸에는 크기만)
@@ -234,9 +241,39 @@ export default {
                 morph(slot('sell'), sellHtml(ev, res, { pick, qtyText: ui.sellQty, settings, realizedText, realizedLoss, rows, recordedUs }));
             }
             if (!holdings.length) morph(slot('sell'), '');
+            drawHistory();
             drawLog();
             morph(slot('backup'), backupHtml({ holdings: holdings.length, trades: store.getTrades().length }));
             morph(slot('undo'), removed ? undoHtml(removed.text) : '');
+        };
+
+        /** 보유 종목의 트레이딩뷰 이름들 (가정 성과용) */
+        const perfTickers = () => store.getHoldings().map(tickerOf);
+
+        /** 자산 추이 카드: 날마다 기록 차트 + 지금 구성 그대로였다면 (코스피·S&P500 비교) */
+        const drawHistory = () => {
+            const holdings = store.getHoldings();
+            const history = store.getHistory();
+            if (!holdings.length && !history.length) return morph(slot('history'), '');
+            let wi = null, bench = null, fxMissing = false;
+            const tickers = perfTickers();
+            const key = [...new Set(tickers)].sort().join(',');
+            const c = perfFor(key);
+            if (holdings.length && !c && isOnline()) loadPerf(tickers, draw);   // 처음 한 번 (실패하면 [다시 시도]로만)
+            if (c?.status === 'ok' && holdings.length) {
+                const ev = evaluate(holdings, store.getQuotes(), getFx());
+                wi = whatIf(ev.rows, c.perf, tickerOf, c.fxRows);
+                fxMissing = !c.fxRows && holdings.some(h => h.kind === 'us');
+                bench = Object.fromEntries(BENCH.map(([t, name]) => {
+                    const p = c.perf.get(t);
+                    return [name, p ? Object.fromEntries(PERIODS.map(([k, , col]) => [k, typeof p[col] === 'number' ? p[col] : null])) : null];
+                }));
+            }
+            morph(slot('history'), historyHtml(inRange(history, ui.histRange), {
+                mode: ui.histMode, range: ui.histRange, total: history.length,
+                whatIf: holdings.length ? wi : [], bench, fxMissing,
+                perfStatus: holdings.length ? (c?.status ?? 'loading') : 'none',
+            }));
         };
 
         /** 매매 기록 · 실현 손익 카드 */
@@ -300,6 +337,9 @@ export default {
                 console.warn('[포트폴리오] 미국 시세:', usRes.reason);
             }
             store.saveQuotes(fresh);
+            // 자산 추이: 모든 종목 시세가 있으면 오늘 평가금액을 남겨요 (같은 날은 덮어써서 마지막 값)
+            const snap = snapshotOf(evaluate(store.getHoldings(), store.getQuotes(), getFx()), getFx());
+            if (snap) store.recordHistory(snap);
             live.loading = false;
             live.error = errors.join(' · ');
             if (Object.keys(fresh).length) live.time = Date.now();
@@ -630,6 +670,11 @@ export default {
             if (tsave) return saveTrade(tsave.dataset.tradeSave);
             const tdel = t('[data-trade-del]');
             if (tdel) return deleteTrade(tdel.dataset.tradeDel);
+            const hm = t('[data-hist-mode]');
+            if (hm) { ui.histMode = hm.dataset.histMode; remember(); return draw(); }
+            const hr = t('[data-hist-range]');
+            if (hr) { ui.histRange = hr.dataset.histRange; remember(); return draw(); }
+            if (t('[data-perf-retry]')) return loadPerf(perfTickers(), draw, true);
             const ly = t('[data-log-year]');
             if (ly) { ui.logYear = ly.dataset.logYear; remember(); return draw(); }
             if (t('[data-backup-save]')) {

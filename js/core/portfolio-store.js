@@ -11,7 +11,7 @@
  * 저장 모양 (version이 바뀌면 load에서 옮겨 적어요)
  *   {
  *     version: 1,
- *     portfolios: [{ id, name, holdings: [보유 종목], trades: [매매 기록] }],   ← 지금은 하나만 써요 (여러 개는 나중에 화면만 추가)
+ *     portfolios: [{ id, name, holdings: [보유 종목], trades: [매매 기록], history: [날마다 기록] }],   ← 지금은 하나만 써요 (여러 개는 나중에 화면만 추가)
  *     quotes: { 'kr:005930': { price, prev, open, session, tradedAt, delay, time } },   ← 마지막 시세 (오프라인일 때 지난 값)
  *     settings: { commKr, commUs, taxKr, usTax, usDeduction, etfTax, realizedUs, realizedYear },   ← 매도 시뮬레이션 설정 (바꾼 것만)
  *   }
@@ -20,6 +20,8 @@
  *               etfTax?(국내 ETF: 과세 ETF인지 사용자가 바꾼 값, 없으면 자동 — features/portfolio/etf-tax.js) }
  *   매매 기록 = { id, date: '2026-12-01', side: 'buy' | 'sell' | 'edit'(고침), kind, code, name, price, qty, fx?(미국 환율),
  *               before?·after?(고침: { avg, qty, buyFx } 바꾸기 전·뒤),
+ *   날마다 기록 = { d: '2026-12-01', v: 평가금액, c: 매입금액, kr: 국내 평가금액, us: 미국 평가금액(원), fx: 그날 기준 환율 }
+ *               (자산 추이 그래프용, 하루 한 줄 — 그날 마지막으로 받은 시세로 덮어써요, features/portfolio/history.js)
  *               realized?(매도: 실현 손익 원 — 국내는 수수료·세금 뺀 뒤, 미국은 수수료만 뺀 세전), fee?, tax?, at }
  */
 const KEY = 'stockTools.portfolio';
@@ -31,7 +33,7 @@ const listeners = new Set();
 /** localStorage를 쓸 수 있는지 (사생활 보호 모드·저장 막힘이면 false → 이 창에서만 기억) */
 let persistent = true;
 
-const empty = () => ({ version: VERSION, portfolios: [{ id: 'main', name: '내 포트폴리오', holdings: [], trades: [] }], quotes: {}, settings: {} });
+const empty = () => ({ version: VERSION, portfolios: [{ id: 'main', name: '내 포트폴리오', holdings: [], trades: [], history: [] }], quotes: {}, settings: {} });
 
 function load() {
     try {
@@ -41,7 +43,7 @@ function load() {
         if (saved?.version !== VERSION || !Array.isArray(saved.portfolios) || !saved.portfolios.length) return empty();
         saved.quotes ??= {};
         saved.settings ??= {};
-        saved.portfolios.forEach(p => { p.trades ??= []; });
+        saved.portfolios.forEach(p => { p.trades ??= []; p.history ??= []; });
         return saved;
     } catch {
         persistent = false;
@@ -147,6 +149,38 @@ export function restoreTrade({ item, index }) {
     persist();
 }
 
+/* ---------- 날마다 기록 (자산 추이) ---------- */
+
+/** 이만큼 지난 기록은 지워요 (하루 한 줄이라 3년이면 약 1,100줄, 80KB 정도) */
+const HISTORY_DAYS = 3 * 366;
+
+/** 날마다 기록 (오래된 날부터) */
+export const getHistory = () => main().history;
+
+/**
+ * 그날 기록 남기기: 같은 날이 있으면 덮어써요 (그날 마지막으로 받은 시세가 남아요)
+ * 저장 횟수를 줄이려고 값이 같으면 저장하지 않아요.
+ * @param {{ d: string, v: number, c: number, kr: number, us: number, fx: number }} entry
+ */
+export function recordHistory(entry) {
+    const list = main().history;
+    const last = list.at(-1);
+    if (last?.d === entry.d) {
+        if (last.v === entry.v && last.c === entry.c && last.fx === entry.fx) return;
+        list[list.length - 1] = entry;
+    } else if (!last || last.d < entry.d) {
+        list.push(entry);
+    } else {
+        // 기기 시계가 거꾸로 간 경우 등: 날짜 자리를 찾아 넣거나 바꿔요
+        const i = list.findIndex(x => x.d >= entry.d);
+        if (list[i].d === entry.d) list[i] = entry;
+        else list.splice(i, 0, entry);
+    }
+    const cut = new Date(Date.now() - HISTORY_DAYS * 86400000).toISOString().slice(0, 10);
+    while (list.length && list[0].d < cut) list.shift();
+    persist();
+}
+
 /* ---------- 마지막 시세 ---------- */
 
 export const quoteKey = (kind, code) => `${kind}:${code}`;
@@ -199,7 +233,7 @@ export function resetSettings() {
 /* ---------- 기기 저장 데이터 ---------- */
 
 /** 기기에 남길 게 있는지 (보유 종목이나 매매 기록이 하나라도 있으면) */
-export const hasData = () => state.portfolios.some(p => p.holdings.length > 0 || p.trades?.length > 0);
+export const hasData = () => state.portfolios.some(p => p.holdings.length > 0 || p.trades?.length > 0 || p.history?.length > 0);
 
 /** 매매 기록 수 (삭제 확인창 문구용) */
 export const tradeCount = () => state.portfolios.reduce((n, p) => n + (p.trades?.length ?? 0), 0);
@@ -213,7 +247,7 @@ export const holdingCount = () => state.portfolios.reduce((n, p) => n + p.holdin
 export function exportData() {
     return {
         version: VERSION,
-        portfolios: state.portfolios.map(p => ({ id: p.id, name: p.name, holdings: p.holdings, trades: p.trades ?? [] })),
+        portfolios: state.portfolios.map(p => ({ id: p.id, name: p.name, holdings: p.holdings, trades: p.trades ?? [], history: p.history ?? [] })),
         settings: state.settings ?? {},
     };
 }
@@ -222,7 +256,7 @@ export function exportData() {
 export function replaceAll(data) {
     state = {
         version: VERSION,
-        portfolios: data.portfolios.map(p => ({ id: p.id, name: p.name, holdings: p.holdings, trades: p.trades ?? [] })),
+        portfolios: data.portfolios.map(p => ({ id: p.id, name: p.name, holdings: p.holdings, trades: p.trades ?? [], history: p.history ?? [] })),
         quotes: {},
         settings: data.settings ?? {},
     };
