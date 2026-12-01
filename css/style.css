@@ -2093,3 +2093,14 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
 .pf-div-months .pf-bar-track i { background: var(--primary); }
 .pf-div-v { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 .pf-div-unknown { margin: 8px 0 0; }
+
+/* ---------- 포트폴리오: 섹터 비중 (portfolio/sector.js) ---------- */
+.pf-by { grid-template-columns: repeat(3, 1fr); }
+.pf-legend li .pf-lg-names { grid-column: 2 / -1; margin-top: -2px; font-size: 0.6875rem; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-sector-pick { display: flex; align-items: center; gap: 10px; font-size: 0.875rem; font-weight: 600; }
+.pf-sector-pick select {
+    flex: 1; min-width: 0; height: 36px; padding: 0 8px;
+    border: 1px solid var(--border); border-radius: 10px;
+    background: var(--surface); color: var(--text); font: inherit; font-size: 0.875rem; font-weight: 500;
+}
+.pf-sector .pf-etf-why { margin-left: 0; }

@@ -35,6 +35,7 @@ export function donutHtml(parts, { center, sub, fmt }) {
             <span class="pf-lg-name">${escapeHtml(p.label)}</span>
             <span class="pf-lg-pct">${((p.value / total) * 100).toFixed(1)}%</span>
             <span class="pf-lg-amt">${fmt(p.value)}</span>
+            ${p.names ? `<span class="pf-lg-names">${p.names.map(escapeHtml).join(' · ')}</span>` : ''}
         </li>`).join('');
     return `
         <div class="pf-donut">

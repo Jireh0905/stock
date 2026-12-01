@@ -77,4 +77,9 @@ function patchAttributes(cur, next) {
         const want = next.hasAttribute('checked');
         if (cur.checked !== want) cur.checked = want;
     }
+    // 고르기 칸(select)의 항목도 같은 이유로 selected "값"을 맞춰요 (예: 섹터 [자동으로 되돌리기])
+    if (cur.tagName === 'OPTION') {
+        const want = next.hasAttribute('selected');
+        if (cur.selected !== want) cur.selected = want;
+    }
 }

@@ -45,7 +45,8 @@ export async function loadPerf(tickers, onDone, force = false) {
     if (!key) return;
     if (!force && cache?.key === key && (cache.status === 'loading' || (cache.status === 'ok' && Date.now() - cache.time < MAX_AGE))) return;
     cache = { ...(cache?.key === key ? cache : {}), key, status: 'loading' };
-    const cols = [...PERIODS.map(p => p[2]), ...DIV_COLS];
+    // 기간 수익률 + 배당 + 섹터(비중 도넛 [섹터별])를 한 번에 (요청 수는 그대로)
+    const cols = [...new Set([...PERIODS.map(p => p[2]), ...DIV_COLS, 'sector', 'type'])];
     const [perfRes, fxRes] = await Promise.allSettled([
         scan([...key.split(','), ...BENCH.map(b => b[0])], cols, 'global'),
         loadFxRows(),

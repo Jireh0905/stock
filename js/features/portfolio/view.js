@@ -13,6 +13,7 @@ import { escapeHtml, marketLabel } from '../../core/stock-search.js';
 import { SORTS, slices } from './calc.js';   // SORTS: 정렬 버튼
 import { donutHtml, barsHtml } from './charts.js';
 import { STORE_NAME } from '../../core/portfolio-store.js';
+import { SECTOR_CHOICES } from './sector.js';
 
 /* ---------- 숫자 글자 ---------- */
 
@@ -134,9 +135,13 @@ export function summaryHtml(ev, { time, loading, error }) {
 /* ---------- 그래프 ---------- */
 
 const CHART_TABS = [['weight', '비중'], ['pl', '손익']];
-const WEIGHT_BY = [['stock', '종목별'], ['market', '국내·미국']];
+const WEIGHT_BY = [['stock', '종목별'], ['market', '국내·미국'], ['sector', '섹터별']];
 
-export function chartHtml(ev, { tab, by }) {
+/**
+ * @param {{ tab, by, sectorOf: (h) => { label: string | null }, sectorStatus: string }} opt
+ *   sectorOf: sector.js (섹터를 아직 모르면 label null), sectorStatus: 트레이딩뷰 받기 상태 ('loading' | 'ok' | 'error')
+ */
+export function chartHtml(ev, { tab, by, sectorOf, sectorStatus }) {
     const tabs = (list, cur, attr) => list.map(([k, label]) =>
         `<button type="button" role="tab" aria-selected="${k === cur}" ${attr}="${k}">${label}</button>`).join('');
     let body;
@@ -145,16 +150,39 @@ export function chartHtml(ev, { tab, by }) {
         body = barsHtml(items, signedKrw) + '<p class="mk-note">원화 기준 평가손익이에요 (미국 종목은 환차익 포함).</p>';
     } else {
         const t = ev.total;
-        const parts = by === 'market'
-            ? slices([{ label: '국내', value: t.krValue }, { label: '미국', value: t.usValue }])
-            : slices(ev.rows.map(r => ({ label: r.h.name, value: r.valueKrw })));
+        let parts;
+        let note = '';
+        if (by === 'sector') {
+            // 섹터별: 같은 섹터 종목을 합치고, 범례 아래에 종목 이름
+            const groups = new Map();
+            let unknown = 0;
+            for (const r of ev.rows) {
+                const label = sectorOf(r.h).label;
+                if (!label) { unknown += 1; continue; }
+                const g = groups.get(label) ?? { label, value: 0, names: [] };
+                g.value += r.valueKrw;
+                g.names.push(r.h.name);
+                groups.set(label, g);
+            }
+            parts = slices([...groups.values()]);
+            note = unknown
+                ? (sectorStatus === 'error'
+                    ? `<p class="pf-whatif-msg">${unknown}종목의 섹터를 받지 못했어요 <button type="button" class="mini-btn" data-perf-retry data-needs-net>다시 시도</button></p>`
+                    : `<p class="mk-note">${unknown}종목의 섹터를 받는 중…</p>`)
+                : '';
+            note += '<p class="mk-note">트레이딩뷰 섹터 분류예요 (증권사 앱의 분류와 조금 달라요). ETF는 안에 담긴 종목을 볼 수 없어서 ETF 종류별로 묶었어요. 종목을 펼쳐서 섹터를 직접 바꿀 수 있어요.</p>';
+        } else {
+            parts = by === 'market'
+                ? slices([{ label: '국내', value: t.krValue }, { label: '미국', value: t.usValue }])
+                : slices(ev.rows.map(r => ({ label: r.h.name, value: r.valueKrw })));
+        }
         const top = parts[0];
-        body = donutHtml(parts, {
+        body = parts.length ? donutHtml(parts, {
             center: top ? `${((top.value / (t.valueKrw || 1)) * 100).toFixed(0)}%` : '—',
             sub: top ? escapeHtml(top.label) : '',
             fmt: shortKrw,
-        });
-        body = `<div class="segmented small pf-by" role="tablist" aria-label="비중 나누기">${tabs(WEIGHT_BY, by, 'data-by')}</div>${body}`;
+        }) : '';
+        body = `<div class="segmented small pf-by" role="tablist" aria-label="비중 나누기">${tabs(WEIGHT_BY, by, 'data-by')}</div>${body}${note}`;
     }
     return `
         <section class="card pf-chart">
@@ -174,7 +202,7 @@ export function chartHtml(ev, { tab, by }) {
  *   rows: 보여줄 순서로 정렬한 줄 (calc.sortRows)
  *   etfOf(h): 국내 종목의 ETF·과세 여부 (etf-tax.js etfTaxOf), etfRate: 과세 ETF 세율(%)
  */
-export function listHtml(ev, { rows, sort, openId, fx, etfOf, etfRate, detailBody }) {
+export function listHtml(ev, { rows, sort, openId, fx, etfOf, etfRate, detailBody, sectorOf }) {
     return `
         <section class="card pf-list">
             <div class="pf-card-head">
@@ -183,11 +211,11 @@ export function listHtml(ev, { rows, sort, openId, fx, etfOf, etfRate, detailBod
                     ${SORTS.map(([k, label]) => `<button type="button" data-sort="${k}" aria-pressed="${k === sort}">${label}</button>`).join('')}
                 </div>
             </div>
-            <ul class="pf-items">${rows.map(r => itemHtml(r, r.h.id === openId, fx, etfOf, etfRate, detailBody)).join('')}</ul>
+            <ul class="pf-items">${rows.map(r => itemHtml(r, r.h.id === openId, fx, etfOf, etfRate, detailBody, sectorOf)).join('')}</ul>
         </section>`;
 }
 
-function itemHtml(r, open, fx, etfOf, etfRate, detailBody) {
+function itemHtml(r, open, fx, etfOf, etfRate, detailBody, sectorOf) {
     const h = r.h;
     const today = r.noQuote ? '<span class="pf-noquote">시세 없음</span>'
         : `<span class="tone-${tone(r.price - r.prev)}">${pct(r.todayRate)}</span>`;
@@ -208,8 +236,30 @@ function itemHtml(r, open, fx, etfOf, etfRate, detailBody) {
                     <span class="pf-weight">비중 ${r.weight.toFixed(1)}%</span>
                 </span>
             </button>
-            ${open ? detailHtml(r, r.us ? null : etfOf(h), etfRate, detailBody) : ''}
+            ${open ? detailHtml(r, r.us ? null : etfOf(h), etfRate, detailBody, sectorOf?.(h)) : ''}
         </li>`;
+}
+
+/**
+ * 섹터 고르기 (비중 도넛 [섹터별]에 쓰여요): 자동 섹터를 보여주고, 고르면 "직접 바꿈 · 자동으로 되돌리기"
+ * @param {{ label, auto, manual }} info - sector.js sectorOf
+ */
+function sectorPickHtml(h, info) {
+    if (!info) return '';
+    const options = [...new Set([...(info.auto ? [info.auto] : []), ...SECTOR_CHOICES, ...(info.manual ? [info.label] : [])])];
+    return `
+        <div class="pf-etf pf-sector">
+            <label class="pf-sector-pick">
+                <span>섹터</span>
+                <select data-sector="${h.id}">
+                    ${info.auto ? '' : '<option value="" selected>받는 중…</option>'}
+                    ${options.map(o => `<option value="${escapeHtml(o)}" ${o === info.label ? 'selected' : ''}>${escapeHtml(o)}${o === info.auto ? ' (자동)' : ''}</option>`).join('')}
+                </select>
+            </label>
+            <p class="pf-etf-why">${info.manual
+                ? `직접 바꿈 (자동: ${escapeHtml(info.auto ?? '받는 중')}) <button type="button" class="mini-btn" data-sector-auto="${h.id}">자동으로 되돌리기</button>`
+                : '비중 도넛 [섹터별]에 쓰여요. 맞지 않으면 바꿔 주세요.'}</p>
+        </div>`;
 }
 
 /**
@@ -235,7 +285,7 @@ function etfTaxHtml(h, info, etfRate) {
  * 펼친 칸: (미국) 달러 기준·환차익 나누기 / (국내 ETF) 과세 체크칸 + [추가 매수 | 매도 기록 | 고치기] + 종목 정보
  * @param {(r) => string} detailBody - 탭과 입력칸 (index.js가 지금 고른 탭으로 만들어요)
  */
-function detailHtml(r, etfInfo, etfRate, detailBody) {
+function detailHtml(r, etfInfo, etfRate, detailBody, sectorInfo) {
     const h = r.h;
     const usRows = r.us ? `
         <ul class="rows rows-tight pf-detail-rows">
@@ -249,6 +299,7 @@ function detailHtml(r, etfInfo, etfRate, detailBody) {
         <div class="pf-detail">
             ${usRows}
             ${etfTaxHtml(h, etfInfo, etfRate)}
+            ${sectorPickHtml(h, sectorInfo)}
             ${detailBody(r)}
             <button type="button" class="pf-link" data-open-stock="${h.id}">${escapeHtml(h.name)} 종목 정보 보기 →</button>
         </div>`;

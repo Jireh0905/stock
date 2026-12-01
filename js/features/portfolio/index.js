@@ -51,6 +51,7 @@ import { historyHtml } from './history-view.js';
 import { loadPerf, perfFor, tickerOf, BENCH } from './perf-data.js';
 import { dividendsOf } from './dividend.js';
 import { dividendHtml } from './dividend-view.js';
+import { sectorOf } from './sector.js';
 
 const AUTO_REFRESH_MS = 30 * 1000;
 /** 매매 기록 종류 이름 */
@@ -135,7 +136,7 @@ export default {
         const ui = {
             sort: SORTS.some(s => s[0] === ctx.inputs?.sort) ? ctx.inputs.sort : 'weight',
             chartTab: ctx.inputs?.chartTab === 'pl' ? 'pl' : 'weight',
-            by: ctx.inputs?.by === 'market' ? 'market' : 'stock',
+            by: ['market', 'sector'].includes(ctx.inputs?.by) ? ctx.inputs.by : 'stock',
             sellOff: Array.isArray(ctx.inputs?.sellOff) ? ctx.inputs.sellOff : [],   // 체크를 끈 종목 id (새로 담은 종목은 체크된 채로)
             sellQty: ctx.inputs?.sellQty ?? {},                                     // 매도 수량 글자 (비우면 전량)
             logYear: ctx.inputs?.logYear ?? String(new Date().getFullYear()),        // 매매 기록: 고른 해 ('all' = 전체)
@@ -151,6 +152,13 @@ export default {
         let realizedText = realized0 ? won(Math.abs(realized0)) : '';
         /** 국내 종목의 ETF·과세 여부 (목록의 분류 번호 + 사용자가 바꾼 값) */
         const etfOf = (h) => etfTaxOf(h, etfTabs?.get(h.code));
+        /** 가정 성과·배당·섹터를 함께 받은 트레이딩뷰 자료 (지금 종목 묶음 것) */
+        const perfNow = () => perfFor([...new Set(store.getHoldings().map(tickerOf))].sort().join(','));
+        /** 종목의 섹터 (트레이딩뷰 섹터 · ETF 종류 · 직접 지정) */
+        const sectorOfH = (h) => {
+            const c = perfNow();
+            return sectorOf(h, c?.status === 'ok' ? c.perf.get(tickerOf(h)) ?? null : null, etfTabs?.get(h.code));
+        };
 
         let picked = null;            // 담으려고 고른 종목
         let addValues = {};           // 담기 칸 글자
@@ -227,12 +235,12 @@ export default {
                 const fx = getFx();
                 const ev = evaluate(holdings, store.getQuotes(), fx);
                 morph(slot('summary'), summaryHtml(ev, live));
-                morph(slot('chart'), chartHtml(ev, { tab: ui.chartTab, by: ui.by }));
+                morph(slot('chart'), chartHtml(ev, { tab: ui.chartTab, by: ui.by, sectorOf: sectorOfH, sectorStatus: perfNow()?.status ?? 'loading' }));
                 morph(slot('fx'), ev.total.usCount ? fxLineHtml(fx, getFxSource()) : '');
                 const rows = sortRows(ev.rows, ui.sort, openId ? order : null);
                 order = rows.map(r => r.h.id);
                 const settings = store.getSettings();
-                morph(slot('list'), listHtml(ev, { rows, sort: ui.sort, openId, fx, etfOf, etfRate: wonPrecise(settings.etfTax), detailBody }));
+                morph(slot('list'), listHtml(ev, { rows, sort: ui.sort, openId, fx, etfOf, etfRate: wonPrecise(settings.etfTax), detailBody, sectorOf: sectorOfH }));
                 // 지금 팔면? (체크를 끄지 않은 종목 → 수량)
                 const pick = {};
                 for (const h of holdings) {
@@ -644,6 +652,10 @@ export default {
                 draw();
             } else if (t.matches('[data-etf-tax]')) {
                 store.updateHolding(t.dataset.etfTax, { etfTax: t.checked });
+            } else if (t.matches('[data-sector]')) {
+                // 섹터 직접 지정 (자동과 같은 걸 고르면 직접 지정을 지워요)
+                const h = store.getHoldings().find(x => x.id === t.dataset.sector);
+                if (h) store.updateHolding(h.id, { sector: t.value && t.value !== sectorOf({ ...h, sector: undefined }, perfNow()?.perf?.get(tickerOf(h)) ?? null, etfTabs?.get(h.code)).auto ? t.value : undefined });
             } else if (t.matches('[data-log-code]')) {
                 ui.logCode = t.value;
                 remember();
@@ -680,6 +692,8 @@ export default {
                 if (r) r.value = '';
                 return showToast('수수료·세율을 처음 값으로 되돌렸어요');
             }
+            const secAuto = t('[data-sector-auto]');
+            if (secAuto) return store.updateHolding(secAuto.dataset.sectorAuto, { sector: undefined });
             const etfAuto = t('[data-etf-auto]');
             if (etfAuto) return store.updateHolding(etfAuto.dataset.etfAuto, { etfTax: undefined });
             if (t('[data-add]')) return add();
