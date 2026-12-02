@@ -6,6 +6,9 @@
 #   - 종목 목록 갱신(update-stocks.yml)이 끝난 뒤 그 작업이 불러서
 #     (GitHub 서버가 GITHUB_TOKEN으로 한 커밋은 push 알림을 깨우지 않아서, 갱신 작업이 직접 불러요)
 #
+# 배포 전에 검사(check)를 먼저 해요: tools/check-site.py(파일·import 경로·JSON) + Node로 모든 js 문법.
+# 하나라도 실패하면 배포하지 않고 이전 사이트가 그대로 열려요 (GitHub이 실패 메일을 보내요).
+#
 # 사이트에 새 폴더(예: images/)를 만들면 아래 "사이트 파일 골라 담기"에 함께 적어 주세요.
 # README.md·tools/ 등은 사이트 주소로 열리지 않아요.
 # 이 방식을 쓰려면 저장소 Settings → Pages → Source가 "GitHub Actions"여야 해요.
@@ -29,7 +32,38 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 배포 전 검사: 하나라도 실패하면 아래 build·deploy를 하지 않아요 (사이트는 이전 상태 그대로)
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 저장소 받기 (main 최신)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: 파일·경로·JSON 검사 (tools/check-site.py)
+        run: python3 tools/check-site.py
+
+      - name: Node 준비 (JS 문법 검사용)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: JS 문법 검사 (모든 js 파일)
+        run: |
+          # 검사할 때만 js를 ES 모듈로 읽게 해요 (이 package.json은 사이트에 올라가지 않아요)
+          echo '{"type":"module"}' > package.json
+          fail=0
+          count=0
+          while IFS= read -r f; do
+            count=$((count + 1))
+            node --check "$f" || { echo "문법 오류: $f"; fail=1; }
+          done < <(find js -name '*.js' | sort)
+          echo "검사한 js 파일: $count개"
+          exit $fail
+
   build:
+    needs: check
     runs-on: ubuntu-latest
     steps:
       - name: 저장소 받기 (main 최신)
