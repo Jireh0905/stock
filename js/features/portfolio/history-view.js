@@ -7,6 +7,7 @@
 import { won } from '../../core/format.js';
 import { MODES, RANGES, statsOf, pointsOf } from './history.js';
 import { shortKrw, signedKrw } from './view.js';
+import { foldTitle } from './fold.js';
 
 const minus = '−';
 const pct = (n) => `${n > 0.004 ? '+' : n < -0.004 ? minus : ''}${Math.abs(n).toFixed(2)}%`;
@@ -88,7 +89,7 @@ export function historyHtml(rows, st) {
     return `
         <section class="card pf-history">
             <div class="pf-card-head">
-                <h2 class="card-title">자산 추이</h2>
+                ${foldTitle('history', '자산 추이')}
                 <div class="segmented small pf-hist-tabs" role="tablist" aria-label="차트 종류">${tabs}</div>
             </div>
             <div class="pf-sort pf-hist-range" role="group" aria-label="기간">${ranges}</div>

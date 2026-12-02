@@ -232,15 +232,17 @@ export const TV_FUTURES = [
     ['COMEX:GC1!', '금 선물', '$/온스', 'fut:GC'],
 ];
 const TV_DXY = 'TVC:DXY';
+/** 미국 10년 국채 금리 (휴대폰 요약 칸용 실시간 값. 금리 카드는 재무부 기준가를 써요) */
+const TV_US10Y = 'TVC:US10Y';
 /** 한국 국채 금리: [티커, 만기] */
 export const TV_KR_BONDS = [['TVC:KR03Y', '3년', 'krb:3'], ['TVC:KR10Y', '10년', null]];   // 10년은 차트 그림이 없어요
 
 /**
- * 트레이딩뷰에서 한 번의 요청으로 선물 4개 + 달러 인덱스 + 한국 국채 2개를 받아요.
+ * 트레이딩뷰에서 한 번의 요청으로 선물 4개 + 달러 인덱스 + 한국 국채 2개 + 미국 10년 국채를 받아요.
  * 각 값은 { value, prev, change, rate, delay } (core/tradingview.js의 quoteOf). 못 받은 값은 null.
  */
 export async function loadTv() {
-    const tickers = [...TV_FUTURES.map(f => f[0]), TV_DXY, ...TV_KR_BONDS.map(b => b[0])];
+    const tickers = [...TV_FUTURES.map(f => f[0]), TV_DXY, ...TV_KR_BONDS.map(b => b[0]), TV_US10Y];
     const rows = await scan(tickers, ['close', 'change', 'change_abs', 'update_mode']);
     const q = (t) => quoteOf(rows.get(t));
     const data = {
@@ -248,6 +250,7 @@ export async function loadTv() {
         futures: TV_FUTURES.map(([t, name, unit, key]) => ({ name, unit, key, quote: q(t) })),
         dxy: q(TV_DXY),
         krBonds: TV_KR_BONDS.map(([t, label, key]) => ({ label, key, quote: q(t) })),
+        us10y: q(TV_US10Y),
     };
     if (!data.dxy && data.futures.every(f => !f.quote)) throw new Error('트레이딩뷰 값이 없어요');
     return data;

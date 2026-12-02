@@ -7,12 +7,14 @@
  *   chartHtml ...... 그래프 카드 [비중 | 손익]
  *   listHtml ....... 보유 종목 목록 (누르면 펼쳐서 고치기·빼기)
  */
-import { won, wonPrecise, clockTime } from '../../core/format.js';
+import { won, wonPrecise, clockTime, parseNumber } from '../../core/format.js';
+import { FX_FIRST_DATE, todayText } from '../../core/fx-history.js';
 import { dollars } from '../../core/market.js';
 import { escapeHtml, marketLabel } from '../../core/stock-search.js';
 import { SORTS, slices } from './calc.js';   // SORTS: 정렬 버튼
 import { donutHtml, barsHtml } from './charts.js';
 import { SECTOR_CHOICES } from './sector.js';
+import { foldTitle } from './fold.js';
 
 /* ---------- 숫자 글자 ---------- */
 
@@ -35,6 +37,9 @@ export function shortKrw(n) {
     if (a >= 1e4) return `${Math.round(n / 1e4).toLocaleString('ko-KR')}만 원`;
     return krw(n);
 }
+
+/** 부호 붙은 줄임 금액: +1.2억 원 / −3,450만 원 (접힌 카드 한 줄 요약) */
+export const signedShortKrw = (n) => `${sgn(n)}${shortKrw(Math.abs(n))}`;
 
 /**
  * 이름 뒤 '을/를': "삼성전자를", "애플을", "KODEX 200을"(이백). 영문으로 끝나면 읽는 법을 몰라서 "을(를)"
@@ -71,13 +76,122 @@ export function fxLineHtml(fx, src) {
 /* ---------- 담기·고치기 입력칸 ---------- */
 
 /**
+ * 매수 환율 칸 아래 "매수일로 환율 찾기" (미국 종목)
+ *   한 번에 산 종목: [매수일] + [그날 환율] → 그날 유럽중앙은행 기준 환율을 매수 환율 칸에 넣어요.
+ *   여러 번 나눠 산 종목: 줄마다 날짜·달러 금액 → 금액만큼 비중을 둔 평균 환율을 넣어요.
+ * 입력칸에 name을 붙이지 않아요 (name이 있으면 index.js가 평단·수량 칸으로 읽어요).
+ * @param {{ date, split, rows: Array<{ date, amt, rate?, fxDate? }>, note, warn, busy }} help
+ * @param {object} values - 담기·고치기 칸 글자 (평단 × 수량을 합계 옆에 보여주려고)
+ */
+/**
+ * 나눠 산 합계와 평단×수량이 다를 때 한 줄 안내
+ *   합계가 더 크면: 중간에 판 적이 있으면 정상 (판 수량만큼 평단×수량이 작아요)
+ *   합계가 더 작으면: 빠진 매수 건이 있을 수 있어요
+ * 1%(최소 1센트) 넘게 차이 날 때만 보여요 (금액을 반올림해서 넣으면 조금 어긋날 수 있어서 그 안쪽은 "같음"으로 봐요)
+ */
+function sumHint(total, target) {
+    if (!(total > 0) || !(target > 0)) return '';
+    const gap = total - target;
+    if (Math.abs(gap) <= Math.max(0.01, target * 0.01)) return '';
+    return gap > 0
+        ? `<p class="hint pf-fxsplit-sum">합계가 평단×수량보다 $${dollars(gap)} 많아요. 중간에 판 적이 있으면 정상이에요 (판 만큼 지금 수량이 줄어서). 아니면 금액을 다시 확인해 주세요.</p>`
+        : `<p class="hint pf-fxsplit-sum is-warn">합계가 평단×수량보다 $${dollars(-gap)} 적어요. 빠진 매수 건이 있는지 확인해 주세요 (빠지면 그 날짜 환율이 평균에 안 들어가요).</p>`;
+}
+
+function fxHelpHtml(help, values) {
+    const range = `min="${FX_FIRST_DATE}" max="${todayText()}"`;
+    const busy = help.busy ? 'disabled' : '';
+    const note = help.note ? `<p class="hint pf-fxhelp-note${help.warn ? ' is-warn' : ''}" role="status">${escapeHtml(help.note)}</p>` : '';
+    if (!help.split) {
+        return `
+            <div class="pf-fxhelp">
+                <div class="pf-fxhelp-row">
+                    <label class="field">
+                        <span class="field-label">매수일 <span class="field-optional">그날 환율 찾기</span></span>
+                        <span class="input-wrap"><input type="date" data-fxh="date" ${range} value="${escapeHtml(help.date)}"></span>
+                    </label>
+                    <button type="button" class="ghost-btn pf-fxhelp-btn" data-fxh-find data-needs-net ${busy}>${help.busy ? '찾는 중…' : '그날 환율'}</button>
+                </div>
+                ${note}
+                <button type="button" class="text-btn pf-fxhelp-toggle" data-fxh-split>여러 번 나눠 샀어요 ▾</button>
+            </div>`;
+    }
+    const total = help.rows.reduce((s, r) => s + (parseNumber(r.amt) || 0), 0);
+    const target = (parseNumber(values.avg) || 0) * (parseNumber(values.qty) || 0);
+    const md = (d) => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
+    const rows = help.rows.map((r, i) => `
+        <div class="pf-fxsplit-row">
+            <span class="input-wrap"><input type="date" data-fxs-date="${i}" ${range} value="${escapeHtml(r.date)}" aria-label="${i + 1}번째 산 날짜"></span>
+            <span class="input-wrap prefix"><span class="prefix-unit">$</span><input data-fxs-amt="${i}" inputmode="decimal" placeholder="산 금액" autocomplete="off" value="${escapeHtml(r.amt)}" aria-label="${i + 1}번째 산 달러 금액"></span>
+            <button type="button" class="pf-fxsplit-del" data-fxs-del="${i}" aria-label="${i + 1}번째 줄 지우기" ${help.rows.length > 1 ? '' : 'disabled'}>×</button>
+            ${r.rate ? `<span class="pf-fxsplit-rate">${wonPrecise(r.rate)}원${r.fxDate !== r.date ? ` (${md(r.fxDate)} 값)` : ''}</span>` : ''}
+        </div>`).join('');
+    return `
+        <div class="pf-fxhelp is-split">
+            <div class="pf-fxhelp-head">
+                <b>나눠 산 평균 환율</b>
+                <button type="button" class="text-btn" data-fxh-split>닫기 ▴</button>
+            </div>
+            <p class="hint">산 날짜와 그날 산 달러 금액(매수가 × 수량)을 넣으면, 금액만큼 비중을 둔 평균 환율을 매수 환율 칸에 넣어요.
+                <b>산 건만</b> 넣어요 (판 건은 빼요 — 팔아도 남은 주식의 평균 환율은 그대로예요).</p>
+            ${rows}
+            <div class="pf-fxsplit-foot">
+                <span class="pf-fxsplit-tools">
+                    <button type="button" class="text-btn" data-fxs-add>+ 줄 추가</button>
+                    <button type="button" class="text-btn" data-fxs-paste>글자 붙여넣기</button>
+                </span>
+                <span>합계 $${dollars(total)}${target > 0 ? ` · 평단×수량 $${dollars(target)}` : ''}</span>
+            </div>
+            ${sumHint(total, target)}
+            <button type="button" class="ghost-btn pf-fxhelp-btn" data-fxs-calc data-needs-net ${busy}>${help.busy ? '찾는 중…' : '평균 환율 넣기'}</button>
+            ${note}
+        </div>`;
+}
+
+/**
  * @param {object} stock - { kind, code, name, ... }
  * @param {{ avg?: string, qty?: string, buyFx?: string }} values - 칸에 넣을 글자
- * @param {{ mode: 'add' | 'edit', fx: number, error?: string, fxPending?: boolean }} opt
+ * @param {{ mode: 'add' | 'edit', fx: number, error?: string, fxPending?: boolean, help?: object }} opt
  *   fxPending: 오늘 환율을 받는 중 (기준 환율이 아직 처음 값이라 숫자 대신 "받는 중")
+ *   help: 매수일 환율 찾기 상태 (미국 종목만, index.js의 freshHelp 모양)
  */
-export function formHtml(stock, values, { mode, fx, error = '', fxPending = false }) {
+/**
+ * 미국 종목 가격 칸 + [$ ⇄ ₩] (계산기의 원화로 넣기와 같은 모양)
+ * 원화로 넣으면 그 줄의 환율(매수·매도 환율, 비면 기준 환율)로 나눠 진짜 칸(달러)에 넣어요 — index.js.
+ * 계산기용 core/money-input.js는 화면을 다시 그리면(morph) 덧붙인 칸이 지워져서, 여기서는 HTML에 직접 그려요.
+ * <label>로 감싸면 제목 글자를 눌러도 버튼이 눌려서 <div>로 둬요.
+ * @param {object} o
+ * @param {string} o.attr - 진짜 칸 속성 ('name="avg"' / 'data-trade="price"')
+ * @param {string} o.label - 칸 제목
+ * @param {string} o.usdText - 달러 칸 글자
+ * @param {string} [o.krwText] - 원화 칸 글자 (없으면 달러 × 환율)
+ * @param {boolean} o.krw - 원화로 넣는 중인지
+ * @param {string} o.curKey - 통화 기억 키 (avg / buy / sell)
+ * @param {number} o.rate - 바꿀 환율
+ * @param {string} o.rateName - 환율 이름 ('매수 환율' / '기준 환율' …)
+ */
+export function usdFieldHtml({ attr, label, usdText = '', krwText, krw, curKey, rate, rateName, placeholder = '' }) {
+    const usd = parseNumber(usdText);
+    const krwVal = krwText ?? (usd > 0 ? won(usd * rate) : '');
+    const rateText = `${rateName} ${wonPrecise(rate)}원`;
+    const hint = !(usd > 0) ? '' : krw ? `= $${dollars(usd)} · ${rateText}` : `≈ ${won(usd * rate)}원 · ${rateText}`;
+    const plain = label.replace(/<[^>]+>/g, '');
+    return `
+        <div class="field">
+            <span class="field-label">${label}</span>
+            <span class="input-wrap prefix pf-cur${krw ? ' is-krw' : ''}"><button type="button" class="cur-toggle" data-pf-cur="${curKey}"
+                aria-label="${krw ? '원화로 넣는 중 (누르면 달러로)' : '달러로 넣는 중 (누르면 원화로)'}">${krw ? '₩' : '$'}</button><input
+                ${attr} class="pf-usd" inputmode="decimal" placeholder="${placeholder}" autocomplete="off" aria-label="${plain} (달러)" value="${escapeHtml(usdText)}"><input
+                class="krw-proxy" data-pf-krw="${curKey}" inputmode="numeric" data-int autocomplete="off" aria-label="${plain} (원화)"
+                placeholder="${placeholder ? won(parseNumber(placeholder) * rate) : ''}" value="${escapeHtml(krwVal)}"><span class="unit krw-unit">원</span></span>
+            <span class="cur-hint">${hint}</span>
+        </div>`;
+}
+
+export function formHtml(stock, values, { mode, fx, error = '', fxPending = false, help = null, cur = {} }) {
     const us = stock.kind === 'us';
+    // 원화로 넣은 평단은 매수 환율(비면 기준 환율)로 달러로 바꿔요
+    const buyFx = parseNumber(values.buyFx);
     // int: 정수 칸 (국내 수량). 미국 수량은 소수점 매수가 있어서 소수 허용
     const field = (name, label, unit, ph, int = false, hint = '') => `
         <label class="field">
@@ -93,11 +207,15 @@ export function formHtml(stock, values, { mode, fx, error = '', fxPending = fals
                     <span class="st-code">${escapeHtml(stock.code)} · ${escapeHtml(marketLabel(stock))}</span>
                 </div>` : ''}
             <div class="grid-2">
-                ${field('avg', '평단가', us ? '$' : '원', us ? '180.50' : '70,000')}
+                ${us ? usdFieldHtml({
+                    attr: 'name="avg"', label: '평단가', usdText: values.avg ?? '', krwText: values.avgKrw, krw: cur.avg === 'krw', curKey: 'avg',
+                    rate: buyFx > 0 ? buyFx : fx, rateName: buyFx > 0 ? '매수 환율' : '기준 환율', placeholder: '180.50',
+                }) : field('avg', '평단가', '원', '70,000')}
                 ${field('qty', '수량', '주', '10', !us)}
             </div>
             ${us ? field('buyFx', '매수 환율 <span class="field-optional">선택</span>', '원', fxPending ? '' : wonPrecise(fx), false,
                 `<span class="hint">비워 두면 기준 환율 ${fxPending ? '(오늘 환율 받는 중…)' : `${wonPrecise(fx)}원`}으로 계산해요 (환차익 0). 넣으면 주가 수익과 환차익을 나눠 보여줘요.</span>`) : ''}
+            ${us && help ? fxHelpHtml(help, values) : ''}
             ${error ? `<p class="pf-error" role="alert">${error}</p>` : ''}
             <div class="pf-form-btns">
                 ${mode === 'add'
@@ -186,7 +304,7 @@ export function chartHtml(ev, { tab, by, sectorOf, sectorStatus }) {
     return `
         <section class="card pf-chart">
             <div class="pf-card-head">
-                <h2 class="card-title">한눈에 보기</h2>
+                ${foldTitle('chart', '한눈에 보기')}
                 <div class="segmented small pf-tabs" role="tablist" aria-label="그래프 종류">${tabs(CHART_TABS, tab, 'data-chart-tab')}</div>
             </div>
             ${body}
@@ -201,14 +319,15 @@ export function chartHtml(ev, { tab, by, sectorOf, sectorStatus }) {
  *   rows: 보여줄 순서로 정렬한 줄 (calc.sortRows)
  *   etfOf(h): 국내 종목의 ETF·과세 여부 (etf-tax.js etfTaxOf), etfRate: 과세 ETF 세율(%)
  */
-export function listHtml(ev, { rows, sort, openId, fx, etfOf, etfRate, detailBody, sectorOf }) {
+export function listHtml(ev, { rows, sort, openId, fx, etfOf, etfRate, detailBody, sectorOf, addOpen = false }) {
     return `
         <section class="card pf-list">
             <div class="pf-card-head">
-                <h2 class="card-title">보유 종목 <span class="card-title-note">${rows.length}개</span></h2>
-                <div class="pf-sort" role="group" aria-label="정렬">
-                    ${SORTS.map(([k, label]) => `<button type="button" data-sort="${k}" aria-pressed="${k === sort}">${label}</button>`).join('')}
-                </div>
+                ${foldTitle('list', `보유 종목 <span class="card-title-note">${rows.length}개</span>`)}
+                <button type="button" class="mini-btn pf-add-open" data-add-open aria-expanded="${addOpen}">${addOpen ? '담기 닫기' : '+ 담기'}</button>
+            </div>
+            <div class="pf-sort pf-list-sort" role="group" aria-label="정렬">
+                ${SORTS.map(([k, label]) => `<button type="button" data-sort="${k}" aria-pressed="${k === sort}">${label}</button>`).join('')}
             </div>
             <ul class="pf-items">${rows.map(r => itemHtml(r, r.h.id === openId, fx, etfOf, etfRate, detailBody, sectorOf)).join('')}</ul>
         </section>`;
@@ -310,7 +429,8 @@ export const emptyHtml = () => `
     <section class="card pf-empty">
         <p class="pf-empty-icon" aria-hidden="true">📊</p>
         <p><b>아직 담은 종목이 없어요.</b></p>
-        <p>위에서 국내·미국 종목을 검색해서 평단가와 수량을 넣으면 담겨요.<br>국내와 미국 종목을 한 포트폴리오에 함께 담을 수 있어요.</p>
+        <p>아래 [종목 담기]에서 국내·미국 종목을 검색해서 평단가와 수량을 넣으면 담겨요.<br>국내와 미국 종목을 한 포트폴리오에 함께 담을 수 있어요.</p>
+        <p class="pf-empty-sub">다른 기기에서 쓰던 포트폴리오는 맨 아래 [백업 · 옮기기]에서 불러와요.</p>
     </section>`;
 
 /** @param {string} text - "삼성전자를 뺐어요" / "애플 매도 기록을 지웠어요" */

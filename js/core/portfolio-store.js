@@ -282,13 +282,54 @@ export function recordBackup(name, kind = 'file') {
     persist();
 }
 
+/* ---------- 화면: 카드 접기 상태 (portfolio/fold.js) ---------- */
+
+/**
+ * 포트폴리오 화면의 카드를 접고 펼친 상태 { dividend: true, list: false, ... } — 이 기기에 기억해요.
+ * 포트폴리오 데이터와 따로 저장해서 백업 파일에는 들어가지 않아요. 기기 저장 데이터 삭제(clearAll) 때 함께 지워요.
+ */
+const FOLD_KEY = 'stockTools.portfolioFold';
+let fold = (() => {
+    try { return JSON.parse(localStorage.getItem(FOLD_KEY) ?? '{}') ?? {}; } catch { return {}; }
+})();
+
+export const getFold = () => fold;
+
+/** @param {string} id - 카드 id, @param {boolean} folded */
+export function setFold(id, folded) {
+    fold = { ...fold, [id]: folded };
+    try { localStorage.setItem(FOLD_KEY, JSON.stringify(fold)); } catch { /* 막혀 있으면 이 창에서만 기억 */ }
+}
+
+/**
+ * 캡처 글자로 담기: 목록에서 못 찾은 이름에 사용자가 골라 준 종목 (다음부터 바로 찾게)
+ * { 비교글자: { kind, code } } — 예: "미국배당주슈왑etf" → { kind: 'us', code: 'SCHD' }
+ */
+const ALIAS_KEY = 'stockTools.pasteAlias';
+let aliases = (() => {
+    try { return JSON.parse(localStorage.getItem(ALIAS_KEY) ?? '{}') ?? {}; } catch { return {}; }
+})();
+
+export const getAliases = () => aliases;
+
+export function setAlias(key, stock) {
+    aliases = { ...aliases, [key]: { kind: stock.kind, code: stock.code } };
+    try { localStorage.setItem(ALIAS_KEY, JSON.stringify(aliases)); } catch { /* 막혀 있으면 이 창에서만 기억 */ }
+}
+
 /** 이 기기에서 만든 백업 (오래된 것부터) */
 export const getBackups = () => state.backups ?? [];
 
 /** 이 기기에 저장한 포트폴리오를 모두 지워요 (메뉴 → 기기 저장 데이터 삭제) */
 export function clearAll() {
     state = empty();
-    try { localStorage.removeItem(KEY); } catch { /* 막혀 있으면 지울 것도 없어요 */ }
+    try {
+        localStorage.removeItem(KEY);
+        localStorage.removeItem(FOLD_KEY);
+        localStorage.removeItem(ALIAS_KEY);
+    } catch { /* 막혀 있으면 지울 것도 없어요 */ }
+    fold = {};
+    aliases = {};
     listeners.forEach(fn => fn());
 }
 

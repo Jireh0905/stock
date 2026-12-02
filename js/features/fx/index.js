@@ -289,6 +289,68 @@ function coinCard() {
         </section>`;
 }
 
+/* ---------- 휴대폰: 주요 지표 요약 + 탭 ---------- */
+
+/**
+ * 탭 [id(= 카드 data-slot), 글자]. 휴대폰에서는 고른 탭의 카드만 보여요 (나머지는 CSS로 숨겨요).
+ * 넓은 화면은 탭 없이 두 칸에 전부. 카드를 다시 그리지 않고 숨기기만 해서 펼친 차트·위젯이 다시 로딩되지 않아요.
+ */
+const TABS = [['kr', '국내'], ['fut', '해외 선물'], ['fx', '환율'], ['rates', '금리'], ['coin', '금·코인']];
+
+/** 등락률 글자: "+1.22%" (전날 값이 없으면 빈 글자) */
+function pctText(now, prev) {
+    if (prev == null || !prev) return '';
+    const r = +((now - prev) / prev * 100).toFixed(2);
+    return `<small class="${tone(r)}">${r > 0 ? '+' : r < 0 ? '−' : ''}${fixed(Math.abs(r))}%</small>`;
+}
+
+/**
+ * 요약 칸 하나
+ * @param {string} tab - 누르면 갈 탭
+ * @param {string} name - 이름
+ * @param {{ value: string, chg: string } | null} v - 값 (null이면 받는 중/못 받음)
+ * @param {string} id - 출처 id (못 받았을 때 글자)
+ */
+function tile(tab, name, v, id) {
+    const empty = state[id]?.status === 'error' || !isOnline() ? '—' : '…';
+    return `
+        <button type="button" class="mk-tile" data-tab="${tab}">
+            <span class="mk-tile-name">${name}</span>
+            <b class="mk-tile-val">${v ? v.value : empty}</b>
+            ${v?.chg || '<small>&nbsp;</small>'}
+        </button>`;
+}
+
+/** 맨 위 주요 지표 6칸: 코스피·코스닥·나스닥100 선물·원/달러·미국 10년·비트코인 */
+function tilesHtml() {
+    const idx = (code) => {
+        const it = state.kr?.data?.items.find(x => x.code === code);
+        return it ? { value: fixed(it.value), chg: pctText(it.value, it.prev) } : null;
+    };
+    const nq = state.tv?.data?.futures.find(f => f.key === 'fut:NQ')?.quote;
+    const fx = state.fx?.data;
+    // 미국 10년: 트레이딩뷰 실시간 값, 없으면 재무부 기준가
+    const tv10 = state.tv?.data?.us10y;
+    const ust = tv10 ? { now: tv10.value, prev: tv10.prev }
+        : state.treasury?.data ? { now: state.treasury.data.now['10 Yr'], prev: state.treasury.data.prev['10 Yr'] } : null;
+    const btc = state.upbit?.data;
+    return `
+        <div class="mk-tiles">
+            ${tile('kr', '코스피', idx('KOSPI'), 'kr')}
+            ${tile('kr', '코스닥', idx('KOSDAQ'), 'kr')}
+            ${tile('fut', '나스닥100 선물', nq ? { value: fixed(nq.value), chg: pctText(nq.value, nq.prev) } : null, 'tv')}
+            ${tile('fx', '원/달러', fx ? { value: fixed(fx.now.KRW), chg: pctText(fx.now.KRW, fx.prev.KRW) } : null, 'fx')}
+            ${tile('rates', '미국 10년', ust ? { value: `${fixed(ust.now, 3)}%`, chg: bpChange(ust.now, ust.prev) } : null, 'tv')}
+            ${tile('coin', '비트코인', btc ? { value: `${fixed(btc.price / 1e6, 1)}백만`, chg: pctText(btc.price, btc.prev) } : null, 'upbit')}
+        </div>`;
+}
+
+/** 탭 줄 */
+const tabsHtml = (active) => `
+    <nav class="mk-tabs" aria-label="시장 지표 종류"><div class="mk-tabs-inner" role="tablist">
+        ${TABS.map(([id, label]) => `<button type="button" class="pf-nav-chip" role="tab" data-tab="${id}" aria-selected="${id === active}">${label}</button>`).join('')}
+    </div></nav>`;
+
 /**
  * 내용이 바뀐 경우에만 다시 그려요. 자동 갱신 때 시세가 그대로면 카드(버튼 포함)를 바꾸지 않아서,
  * 그 순간 누르던 버튼의 누름이 사라지지 않아요.
@@ -311,14 +373,19 @@ export default {
     color: 'c9',
     records: false,   // 저장할 계산이 없어서 기록 버튼을 숨겨요 (app.js)
 
-    mount(view) {
+    mount(view, ctx) {
+        // 휴대폰: 맨 위 주요 지표 6칸 → 탭 줄(위에 붙어 있음) → 고른 탭의 카드 하나
+        // 넓은 화면: 요약·탭 없이 두 칸에 카드 전부 (CSS @container)
+        let tab = TABS.some(t => t[0] === ctx.inputs?.tab) ? ctx.inputs.tab : 'kr';
         view.innerHTML = `
             <div class="mk-page">
                 <div class="mk-head">
                     <p class="mk-updated" data-updated></p>
                     <button type="button" class="ghost-btn mk-refresh" data-refresh data-needs-net>새로고침</button>
                 </div>
-                <div class="mk-grid">
+                <div data-slot="tiles"></div>
+                <div class="mk-tabs-slot" data-slot="tabs"></div>
+                <div class="mk-grid" data-tab="${tab}">
                     <div class="mk-col">
                         <div class="mk-slot" data-slot="kr"></div>
                         <div class="mk-slot" data-slot="fx"></div>
@@ -352,6 +419,8 @@ export default {
             Object.entries(slots).forEach(([id, card]) => {
                 morph(view.querySelector(`[data-slot="${id}"]`), card());
             });
+            morph(view.querySelector('[data-slot="tiles"]'), tilesHtml());
+            morph(view.querySelector('[data-slot="tabs"]'), tabsHtml(tab));
             fillDetails();
             const loading = Object.values(state).some(s => s.status === 'loading');
             const online = isOnline();
@@ -425,7 +494,22 @@ export default {
             }
         }, true);
 
+        /** 탭 바꾸기: 카드는 그대로 두고 보이는 것만 바꿔요 (펼친 차트가 다시 로딩되지 않게) */
+        const showTab = (id) => {
+            tab = id;
+            ctx.saveInputs({ tab });
+            view.querySelector('.mk-grid').dataset.tab = id;
+            draw();
+            // 탭 줄이 위에 붙을 만큼 내려와 있으면, 새 카드의 첫머리가 보이게 탭 줄 바로 아래로
+            if (view.querySelector('[data-slot="tabs"]').getBoundingClientRect().top <= 56.5) {
+                view.querySelector('.mk-grid').scrollIntoView({ block: 'start' });
+            }
+        };
+
         view.addEventListener('click', (e) => {
+            // 탭 · 요약 칸
+            const tabBtn = e.target.closest('button[data-tab]');
+            if (tabBtn) return showTab(tabBtn.dataset.tab);
             // 펼치기·접기
             const toggle = e.target.closest('[data-detail]');
             if (toggle) {

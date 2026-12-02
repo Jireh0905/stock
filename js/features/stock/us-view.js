@@ -6,7 +6,7 @@
  */
 import { escapeHtml } from '../../core/stock-search.js';
 import { isOnline } from '../../core/network.js';
-import { getFx } from '../../core/session.js';
+import { getFx, getFxSource } from '../../core/session.js';
 import { won, clockTime } from '../../core/format.js';
 import { fixed, sign, tone, arrow, row, titleHtml, rangeHtml } from './parts.js';
 
@@ -61,7 +61,17 @@ export function usPriceCard(stock, q) {
                 ${d.cap != null ? row('시가총액', `${bigUsd(d.cap)} <small class="st-sub">약 ${bigWon(d.cap * getFx())} · 환율 ${won(getFx())}원</small>`) : ''}
             </ul>
             ${rangeHtml(d, usd)}
+            ${fxLine()}
         </section>`;
+}
+
+/** 원화 환산 기준 환율 줄 (예전에는 맨 위 [국내|해외] 아래에 있던 칸) */
+function fxLine() {
+    const src = getFxSource();
+    const from = src ? `${+src.date.slice(5, 7)}/${+src.date.slice(8, 10)} 유럽중앙은행 기준` : '직접 넣은 값';
+    return `
+        <p class="pf-fx st-fx">원화 환산: 기준 환율 <b>${fixed(getFx())}원</b> <small>(${from})</small>
+            <button type="button" class="mini-btn" data-fx-today data-needs-net>오늘 환율</button></p>`;
 }
 
 /** PER·PBR: 값이 없으면 "—", 마이너스면 "적자" */

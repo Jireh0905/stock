@@ -1,10 +1,11 @@
 /**
  * portfolio/trade-view.js — 추가 매수·매도 기록 입력칸, 매매 기록·실현 손익 카드, 백업 카드 (HTML만)
  */
-import { won, wonPrecise } from '../../core/format.js';
+import { won, wonPrecise, parseNumber } from '../../core/format.js';
 import { dollars } from '../../core/market.js';
 import { escapeHtml } from '../../core/stock-search.js';
-import { krw, signedKrw, kindTag } from './view.js';
+import { krw, signedKrw, kindTag, usdFieldHtml } from './view.js';
+import { foldTitle } from './fold.js';
 
 const minus = '−';
 const tone = (n) => (Math.round(n) > 0 ? 'up' : Math.round(n) < 0 ? 'down' : 'flat');
@@ -34,30 +35,40 @@ function field(name, label, value, { unit = '', prefix = '', int = false, placeh
         </label>`;
 }
 
-/** 가격 칸 (국내 원, 미국 $) */
-const priceField = (h, label, v) => (h.kind === 'us'
-    ? field('price', label, v, { prefix: '$' })
-    : field('price', label, v, { unit: '원' }));
+/**
+ * 가격 칸 (국내 원, 미국 $ ⇄ ₩)
+ * 미국은 원화로 넣으면 이 기록의 환율 칸(비면 기준 환율)으로 달러로 바꿔요.
+ * @param {object} v - 칸 글자 { price, priceKrw, fx, … }
+ * @param {{ fx: number, cur: object, side: 'buy' | 'sell' }} o
+ */
+function priceField(h, label, v, { fx, cur = {}, side }) {
+    if (h.kind !== 'us') return field('price', label, v.price, { unit: '원' });
+    const own = parseNumber(v.fx);
+    return usdFieldHtml({
+        attr: 'data-trade="price"', label, usdText: v.price ?? '', krwText: v.priceKrw, krw: cur[side] === 'krw', curKey: side,
+        rate: own > 0 ? own : fx, rateName: own > 0 ? (side === 'buy' ? '매수 환율' : '매도 환율') : '기준 환율',
+    });
+}
 
 /**
  * 추가 매수 칸 + 미리 보기
  * @param {object} h - 보유 종목
- * @param {object} v - 칸 글자 { date, price, qty, fx }
+ * @param {object} v - 칸 글자 { date, price, qty, fx, fxNote } (fxNote: 날짜로 찾아 넣은 환율 안내)
  * @param {{ qty, avg, buyFx } | null} after - trade.afterBuy 결과 (칸이 덜 찼으면 null)
  * @param {{ error: string, fx: number }} opt
  */
-export function buyFormHtml(h, v, after, { error, fx }) {
+export function buyFormHtml(h, v, after, { error, fx, cur }) {
     const us = h.kind === 'us';
     const oldFx = h.buyFx > 0 ? h.buyFx : fx;
     return `
         <div class="pf-trade" data-trade-form="buy">
             <div class="grid-2">
-                ${priceField(h, '매수가', v.price)}
+                ${priceField(h, '매수가', v, { fx, cur, side: 'buy' })}
                 ${field('qty', '매수 수량', v.qty, { unit: '주', int: !us, placeholder: '10' })}
             </div>
             <div class="grid-2">
                 ${field('date', '날짜', v.date, { type: 'date' })}
-                ${us ? field('fx', '매수 환율', v.fx, { unit: '원', placeholder: wonPrecise(fx) }) : ''}
+                ${us ? field('fx', '매수 환율', v.fx, { unit: '원', placeholder: wonPrecise(fx), hint: v.fxNote ? `<span class="hint">${escapeHtml(v.fxNote)}</span>` : '' }) : ''}
             </div>
             ${after ? `
                 <ul class="rows rows-tight pf-preview">
@@ -74,17 +85,17 @@ export function buyFormHtml(h, v, after, { error, fx }) {
  * 매도 기록 칸 + 미리 보기
  * @param {object|null} res - trade.sellResult 결과 (칸이 덜 찼으면 null)
  */
-export function sellFormHtml(h, v, res, { error, fx }) {
+export function sellFormHtml(h, v, res, { error, fx, cur }) {
     const us = h.kind === 'us';
     return `
         <div class="pf-trade" data-trade-form="sell">
             <div class="grid-2">
-                ${priceField(h, '매도가', v.price)}
+                ${priceField(h, '매도가', v, { fx, cur, side: 'sell' })}
                 ${field('qty', '매도 수량', v.qty, { unit: '주', int: !us, placeholder: `전량 ${qtyText(h.qty)}` })}
             </div>
             <div class="grid-2">
                 ${field('date', '날짜', v.date, { type: 'date' })}
-                ${us ? field('fx', '매도 환율', v.fx, { unit: '원', placeholder: wonPrecise(fx) }) : ''}
+                ${us ? field('fx', '매도 환율', v.fx, { unit: '원', placeholder: wonPrecise(fx), hint: v.fxNote ? `<span class="hint">${escapeHtml(v.fxNote)}</span>` : '' }) : ''}
             </div>
             ${res ? `
                 <ul class="rows rows-tight pf-preview">
@@ -112,7 +123,7 @@ export function logHtml(trades, st) {
     return `
         <section class="card pf-log">
             <div class="pf-card-head">
-                <h2 class="card-title">매매 기록 · 실현 손익 <span class="card-title-note">${trades.length === st.total ? `${st.total}개` : `${trades.length}개 / 전체 ${st.total}개`}</span></h2>
+                ${foldTitle('log', `매매 기록 · 실현 손익 <span class="card-title-note">${trades.length === st.total ? `${st.total}개` : `${trades.length}개 / 전체 ${st.total}개`}</span>`)}
                 <div class="pf-sort" role="group" aria-label="연도">
                     ${st.years.map(y => yearBtn(y, y === thisYear ? '올해' : `${y}년`)).join('')}${yearBtn('all', '전체')}
                 </div>
@@ -206,7 +217,7 @@ function keepHtml(keep, hasData) {
 export function backupHtml({ holdings, trades, keep = 'unknown' }) {
     return `
         <section class="card pf-backup">
-            <h2 class="card-title">백업 · 옮기기</h2>
+            ${foldTitle('backup', '백업 · 옮기기')}
             <p class="pf-sell-lead">보유 종목 ${holdings}개·매매 기록 ${trades}개·설정을 옮길 수 있어요. 휴대폰 ↔ PC처럼 다른 기기·브라우저로 옮길 때 써요.</p>
             ${keepHtml(keep, holdings || trades)}
             <h3 class="pf-backup-sub">파일로</h3>

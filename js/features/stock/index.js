@@ -1,7 +1,8 @@
 /**
  * stock/index.js — 종목 정보 (종목 검색 → 시세·가치·배당·차트 → 계산기로)
  *
- * 맨 위 [국내 주식 | 해외 주식]은 계산기와 같은 선택이에요 (markets: true → 고른 종목도 시장마다 따로 기억).
+ * 검색 한 칸에서 국내·미국을 함께 찾고, 고른 종목으로 국내/해외를 정해요 (예전에는 맨 위 [국내 | 해외] 선택).
+ * 휴대폰에서는 탭 [시세 | 차트 | 가치·배당 | 실적·전망]으로 나눠 보여줘요 (넓은 화면은 두 칸에 전부).
  *
  *              국내                                         해외 (미국)
  *   검색 ...... data/stocks.json                             data/us-stocks.json (+ 트레이딩뷰 검색)
@@ -22,6 +23,10 @@ import { fixed, sign, tone, arrow, row, titleHtml, rangeHtml, linksCard } from '
 import { usPriceCard, usValueCard, usChartCard, usTitle, mountUsChart, usd } from './us-view.js';
 import { analystCard, growthCard, perfCard, financialsCard, finBody, insightWaitingCard } from './insight-view.js';
 import { portfolioLinkHtml } from './portfolio-link.js';
+import { getMarket, setMarket, setFx } from '../../core/session.js';
+import { fetchTodayFx } from '../../core/market.js';
+import { showToast } from '../../core/toast.js';
+import { morph } from '../../core/morph.js';
 
 /** 장중에 이 화면을 보고 있으면 이 간격으로 시세를 다시 받아요 */
 const AUTO_REFRESH_MS = 30 * 1000;
@@ -211,6 +216,39 @@ function put(el, html) {
     el.innerHTML = html;
 }
 
+/* ---------- 휴대폰 탭 ---------- */
+
+/**
+ * 탭 [id, 글자]. 카드 칸(st-slot)의 data-of가 이 id인 칸만 보여요 (CSS). "all"은 늘 (계산기로 이어서·포트폴리오).
+ * 카드를 다시 그리지 않고 숨기기만 해서 차트 위젯이 탭을 오가도 다시 로딩되지 않아요.
+ */
+const TABS = [['price', '시세'], ['chart', '차트'], ['value', '가치·배당'], ['more', '실적·전망']];
+
+/** 시세 카드가 안 보일 때 탭 줄 위에 붙는 한 줄: "엔비디아 $156.67 ▲2.70%" */
+function miniHtml(stock, q) {
+    const d = q?.data;
+    if (!d) return `<div class="st-mini"><b>${escapeHtml(stock.name)}</b></div>`;
+    const isUs = stock.kind === 'us';
+    const change = isUs ? d.change : d.price - d.prev;
+    const rate = isUs ? d.rate : (d.prev ? change / d.prev * 100 : 0);
+    const price = isUs ? usd(d.price) : `${won(d.price)}원`;
+    return `
+        <div class="st-mini">
+            <b class="st-mini-name">${escapeHtml(stock.name)}</b>
+            <span class="st-mini-price">${price}</span>
+            <small class="tone-${tone(change)}">${arrow(change)} ${fixed(Math.abs(rate))}%</small>
+        </div>`;
+}
+
+/** 탭 줄 (+ 시세 카드가 안 보이면 위에 이름·현재가 한 줄) */
+const tabsHtml = (stock, q, tab, showMini) => `
+    <div class="st-tabs">
+        ${showMini ? miniHtml(stock, q) : ''}
+        <div class="st-tabs-inner" role="tablist" aria-label="종목 정보 종류">
+            ${TABS.map(([id, label]) => `<button type="button" class="pf-nav-chip" role="tab" data-st-tab="${id}" aria-selected="${id === tab}">${label}</button>`).join('')}
+        </div>
+    </div>`;
+
 /* ---------- 화면 ---------- */
 
 /** 시세 상태 (모듈 변수라 화면을 떠났다 와도 남아요) { code, status, data, time, error } */
@@ -227,42 +265,71 @@ export default {
     icon: 'stock',
     color: 'c10',
     records: false,
-    markets: true,   // 맨 위 [국내 | 해외] (계산기와 같은 선택, 입력값도 시장마다 따로)
+    // markets 없음: 국내/해외는 고른 종목으로 정해요 (검색 한 칸에서 둘 다 찾아요)
 
-    /** 다른 기능(포트폴리오)이 종목을 넘겨줄 때: 그 종목을 고른 상태로 열어요 */
+    /** 다른 기능(포트폴리오)이 종목을 넘겨줄 때: 그 종목을 고른 상태로, 시세 탭으로 열어요 */
     receive(inputs, payload) {
-        return { ...inputs, stock: payload.stock };
+        return { ...inputs, stock: payload.stock, tab: 'price' };
     },
 
     mount(view, ctx) {
+        // 저장값: 예전(맨 위 [국내|해외]가 있던 때)에는 시장마다 따로 { domestic: {...}, global: {...} }였어요.
+        // 그때 값이면 지금 시장 쪽을 꺼내 쓰고, 저장할 때는 한 덩어리로 바꿔 저장해요.
+        const raw = ctx.inputs ?? {};
+        const old = raw.domestic || raw.global ? (raw[getMarket()] ?? raw.domestic ?? raw.global ?? {}) : {};
+        const saved = { ...old, ...Object.fromEntries(Object.entries(raw).filter(([k]) => k !== 'domestic' && k !== 'global')) };
+
+        let stock = saved.stock ?? null;       // 국내 { kind:'kr', code, name, market } / 해외 { kind:'us', code, name, en, exchange, type }
+        if (stock && !stock.kind) stock = { ...stock, kind: 'kr' };   // 아주 예전 국내 종목은 kind가 없어요
+        let chartKind = CHARTS.some(c => c[0] === saved.chart) ? saved.chart : DEFAULT_CHART;
+        let finView = saved.finView === 'quarter' ? 'quarter' : 'annual';   // 자세한 재무 추이 [연간 | 분기]
+        let tab = TABS.some(t => t[0] === saved.tab) ? saved.tab : 'price';
+        const remember = () => ctx.saveInputs({ stock, chart: chartKind, finView, tab });
+        if (raw.domestic || raw.global) remember();   // 예전 모양이면 지금 모양으로 한 번 바꿔 저장
+
+        // 휴대폰: 검색 → 탭 줄(위에 붙음) → 고른 탭의 카드. 넓은 화면: 탭 없이 두 칸에 전부 (CSS @container)
+        // data-of = 이 칸이 보이는 탭
         view.innerHTML = `
-            <div class="st-page">
+            <div class="st-page" data-tab="${tab}">
                 <section class="card st-search" data-search></section>
+                <div class="st-tabs-slot" data-slot="tabs"></div>
                 <div class="st-grid">
                     <div class="st-col">
-                        <div class="st-slot" data-slot="price"></div>
-                        <div class="st-slot" data-slot="value"></div>
-                        <div class="st-slot" data-slot="perf"></div>
+                        <div class="st-slot" data-slot="price" data-of="price"></div>
+                        <div class="st-slot" data-slot="value" data-of="value"></div>
+                        <div class="st-slot" data-slot="perf" data-of="price"></div>
                     </div>
                     <div class="st-col">
-                        <div class="st-slot" data-slot="chart"></div>
-                        <div class="st-slot" data-slot="analyst"></div>
-                        <div class="st-slot" data-slot="growth"></div>
-                        <div class="st-slot" data-slot="fin"></div>
-                        <div class="st-slot" data-slot="links"></div>
+                        <div class="st-slot" data-slot="chart" data-of="chart"></div>
+                        <div class="st-slot" data-slot="analyst" data-of="more"></div>
+                        <div class="st-slot" data-slot="growth" data-of="more"></div>
+                        <div class="st-slot" data-slot="fin" data-of="more"></div>
+                        <div class="st-slot" data-slot="links" data-of="all"></div>
                     </div>
                 </div>
             </div>`;
         const slot = (name) => view.querySelector(`[data-slot="${name}"]`);
+        const page = view.querySelector('.st-page');
 
-        const us = ctx.market === 'global';
-        let stock = ctx.inputs?.stock ?? null;       // 국내 { kind:'kr', code, name, market } / 해외 { kind:'us', code, name, en, exchange, type }
-        if (stock && (stock.kind ?? 'kr') !== (us ? 'us' : 'kr')) stock = null;
-        let chartKind = CHARTS.some(c => c[0] === ctx.inputs?.chart) ? ctx.inputs.chart : DEFAULT_CHART;
-        let finView = ctx.inputs?.finView === 'quarter' ? 'quarter' : 'annual';   // 자세한 재무 추이 [연간 | 분기]
-        const remember = () => ctx.saveInputs({ stock, chart: chartKind, finView });
+        /** 지금 종목이 미국 종목인지 (예전 const us를 종목마다 바뀌게) */
+        const isUs = () => stock?.kind === 'us';
         /** 트레이딩뷰 이름: 국내 'KRX:005930', 해외 'NASDAQ:AAPL' */
-        const ticker = () => (stock ? (us ? `${stock.exchange}:${stock.code}` : `KRX:${stock.code}`) : '');
+        const ticker = () => (stock ? (isUs() ? `${stock.exchange}:${stock.code}` : `KRX:${stock.code}`) : '');
+
+        /** 시세 카드가 화면에 보이는지 (안 보이면 탭 줄 위에 이름·현재가 한 줄) */
+        let priceVisible = true;
+        const drawTabs = () => {
+            const q = quote?.code === stock?.code ? quote : null;
+            page.classList.toggle('has-stock', !!stock);
+            morph(slot('tabs'), stock ? tabsHtml(stock, q, tab, !priceVisible) : '');
+        };
+        // IntersectionObserver: 칸이 화면(제목줄+탭 줄 아래)에 들어오고 나가는 걸 알려줘요 (스크롤마다 계산하지 않아도 돼요)
+        const io = new IntersectionObserver(([en]) => {
+            if (!view.isConnected) return io.disconnect();
+            priceVisible = en.isIntersecting;
+            drawTabs();
+        }, { rootMargin: '-112px 0px 0px 0px' });
+        io.observe(slot('price'));
 
         /**
          * 자세한 재무 칸: 틀(<details>)은 종목이 바뀔 때만 새로 만들어요 (펼친 상태가 시세 갱신 때 접히지 않게).
@@ -287,7 +354,7 @@ export default {
                 drawFin(null);
                 return;
             }
-            const fmt = us ? usd : (n) => `${won(n)}원`;
+            const fmt = isUs() ? usd : (n) => `${won(n)}원`;
             put(slot('perf'), perfCard(ins.data));
             put(slot('analyst'), analystCard(ins.data, q?.data?.price ?? null, fmt));
             put(slot('growth'), growthCard(ins.data, fmt));
@@ -297,6 +364,8 @@ export default {
         const draw = () => {
             if (!view.isConnected) return;
             const q = quote?.code === stock?.code ? quote : null;
+            const us = isUs();
+            drawTabs();
             if (!stock) {
                 put(slot('price'), emptyCard());
                 ['value', 'links', 'perf', 'analyst', 'growth'].forEach(n => put(slot(n), ''));
@@ -380,11 +449,11 @@ export default {
             try {
                 let data;
                 let time;
-                if (us) {
+                if (isUs()) {
                     data = await loadUsQuote(stock);
                     time = data.time;
                 } else {
-                    const res = await loadItems([code]);
+                    const res = await loadItems([code]);   // 국내
                     data = res.items.find(it => it.code === code);
                     if (data) await addKrDividend(data);   // ETF처럼 네이버에 배당이 없으면 트레이딩뷰 분배율로
                     time = res.time;
@@ -399,13 +468,45 @@ export default {
 
         const select = (s) => {
             stock = s;
+            tab = 'price';   // 새 종목은 시세부터
+            page.dataset.tab = tab;
+            // 미국 차트 위젯은 종목이 바뀌면 새로 넣어요 (국내 ↔ 미국을 오가도 칸이 맞게)
             remember();
             load();
         };
 
-        createStockSearch(view.querySelector('[data-search]'), { kind: us ? 'us' : 'kr', onPick: select, autofocus: !stock });
+        createStockSearch(view.querySelector('[data-search]'), { kind: 'all', onPick: select, autofocus: !stock });
+
+        /** 탭 바꾸기: 보이는 칸만 바꿔요 */
+        const showTab = (id) => {
+            tab = id;
+            page.dataset.tab = id;
+            remember();
+            draw();
+            // 탭 줄이 위에 붙을 만큼 내려와 있으면 새 탭의 첫머리가 보이게
+            if (slot('tabs').getBoundingClientRect().top <= 56.5) view.querySelector('.st-grid').scrollIntoView({ block: 'start' });
+        };
+
+        /** 오늘 환율 받아서 기준 환율로 (미국 종목 시세 카드의 [오늘 환율]) */
+        const todayFx = async (btn) => {
+            btn.disabled = true;
+            try {
+                const { rate, date } = await fetchTodayFx();
+                setFx(rate, date);
+                showToast(`${+date.slice(5, 7)}/${+date.slice(8, 10)} 환율 ${rate.toLocaleString('ko-KR')}원을 기준 환율로 넣었어요`);
+            } catch (err) {
+                showToast('오늘 환율을 받지 못했어요');
+                console.warn('[종목 정보] 환율:', err);
+            }
+            btn.disabled = false;
+            draw();
+        };
 
         view.addEventListener('click', (e) => {
+            const tabBtn = e.target.closest('[data-st-tab]');
+            if (tabBtn) return showTab(tabBtn.dataset.stTab);
+            const fxBtn = e.target.closest('[data-fx-today]');
+            if (fxBtn) return todayFx(fxBtn);
             if (e.target.closest('[data-retry]')) return load();
             if (e.target.closest('[data-insight-retry]')) return loadMore(true);
             const finTab = e.target.closest('[data-fin-view]');
@@ -439,7 +540,10 @@ export default {
                 // 해외는 지급 주기·최근 1회 분배금을 알면 같이 (배당 계산기가 주기를 그걸로 맞춰요)
                 dividend: { price: d.price, annualDps: d.dps, recentDps: d.divRecent ?? null, freq: d.divFreq ?? null, estimated: !!d.dpsEstimated },
             }[target];
-            if (payload) ctx.sendTo(target, payload);
+            if (!payload) return;
+            // 계산기는 맨 위 [국내 | 해외] 선택을 따라요 → 이 종목의 시장으로 맞춰서 보내요
+            setMarket(isUs() ? 'global' : 'domestic');
+            ctx.sendTo(target, payload);
         }
 
         // 연결이 돌아오면 다시 받기 / 끊기면 안내로
@@ -460,7 +564,7 @@ export default {
             if (!view.isConnected) return clearInterval(autoTimer);
             if (document.hidden || !isOnline() || !stock || quote?.code !== stock.code) return;
             ticks += 1;
-            if (us ? ticks % 2 === 0 : quote.data?.open) load();
+            if (isUs() ? ticks % 2 === 0 : quote.data?.open) load();
         }, AUTO_REFRESH_MS);
 
         // 처음: 기억한 종목이 있으면 30초 안에 받은 값은 그대로, 아니면 새로 받기

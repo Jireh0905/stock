@@ -6,6 +6,7 @@
 import { won, wonPrecise } from '../../core/format.js';
 import { escapeHtml } from '../../core/stock-search.js';
 import { krw, signedKrw, kindTag, withEulReul } from './view.js';
+import { foldTitle } from './fold.js';
 
 const minus = '−';
 const pct = (n) => `${n > 0.004 ? '+' : n < -0.004 ? minus : ''}${Math.abs(n).toFixed(2)}%`;
@@ -37,7 +38,7 @@ export function sellHtml(ev, res, st) {
     return `
         <section class="card pf-sell">
             <div class="pf-card-head">
-                <h2 class="card-title">지금 팔면?</h2>
+                ${foldTitle('sell', '지금 팔면?')}
                 <div class="pf-sort" role="group" aria-label="팔 종목 고르기">
                     <button type="button" data-sell-all="1">전체 선택</button>
                     <button type="button" data-sell-all="0">전체 해제</button>

@@ -5,6 +5,7 @@ import { won, wonPrecise } from '../../core/format.js';
 import { escapeHtml } from '../../core/stock-search.js';
 import { krw, kindTag, shortKrw } from './view.js';
 import { FREQ_NAMES } from './dividend.js';
+import { foldTitle } from './fold.js';
 
 const qtyText = (n) => n.toLocaleString('ko-KR', { maximumFractionDigits: 4 });
 const md = (d) => `${d.getMonth() + 1}/${d.getDate()}`;
@@ -41,7 +42,7 @@ export function dividendHtml(res, st) {
     }
     return `
         <section class="card pf-div">
-            <h2 class="card-title">예상 배당</h2>
+            ${foldTitle('dividend', '예상 배당')}
             ${body}
             <p class="pf-foot-note">최근 12개월 배당 기준 어림값이에요 (앞으로도 같게 준다고 가정). 국내 주식은 네이버 최근 결산 주당 배당금,
                 국내 ETF·미국은 현재가 × 최근 12개월 배당 수익률(트레이딩뷰)이에요. 미국은 기준 환율로 원화로 바꿨어요.
