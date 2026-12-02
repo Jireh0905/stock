@@ -1978,7 +1978,10 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
 .pf-lines > ul > li { padding: 8px 0; border-top: 1px solid var(--border); }
 .pf-line-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; font-size: 0.875rem; }
 .pf-line-head span { font-size: 0.75rem; color: var(--text-3); }
-.pf-sell-settings { margin-top: 10px; }
+/* 설정 칸(.settings)은 카드 맨 아래용이라 아래 여백이 −20px인데, 여기서는 아래에 "어림 계산이에요." 글이 더 있어서
+   그 글이 20px 위로 끌려 올라가 [처음 값으로] 버튼과 겹쳤어요 → 아래 여백을 0으로 (가로 −20px은 구분선을 카드 끝까지 긋기 위해 그대로) */
+.pf-sell-settings { margin: 10px -20px 0; }
+.pf-sell-settings + .pf-foot-note { margin-top: 6px; line-height: 1.5; }
 .pf-sell-settings .mini-btn { margin: 0 0 8px; }
 
 /* 보유 종목 펼친 칸: 국내 ETF 과세 체크 */
