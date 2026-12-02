@@ -1,0 +1,61 @@
+# 사이트 배포: 저장소에서 사이트 파일만 골라(index.html, css, js, data) GitHub Pages에 올려요.
+#
+# 언제 돌아가나요?
+#   - main에 push할 때
+#   - Actions 탭에서 [Run workflow]를 직접 누를 때
+#   - 종목 목록 갱신(update-stocks.yml)이 끝난 뒤 그 작업이 불러서
+#     (GitHub 서버가 GITHUB_TOKEN으로 한 커밋은 push 알림을 깨우지 않아서, 갱신 작업이 직접 불러요)
+#
+# 사이트에 새 폴더(예: images/)를 만들면 아래 "사이트 파일 골라 담기"에 함께 적어 주세요.
+# README.md·tools/ 등은 사이트 주소로 열리지 않아요.
+# 이 방식을 쓰려면 저장소 Settings → Pages → Source가 "GitHub Actions"여야 해요.
+
+name: 사이트 배포
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 배포가 겹치면 먼저 시작한 것을 끝까지 하고 다음 것을 해요 (중간에 끊지 않아요)
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 저장소 받기 (main 최신)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: 사이트 파일 골라 담기
+        run: |
+          mkdir -p _site
+          cp index.html _site/
+          cp -r css js data _site/
+          echo "올리는 파일 수: $(find _site -type f | wc -l)"
+
+      - name: Pages용으로 묶기
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: GitHub Pages에 배포
+        id: deployment
+        uses: actions/deploy-pages@v4
