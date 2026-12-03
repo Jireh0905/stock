@@ -9,8 +9,11 @@
  *     토스 "내 투자" 보유 화면처럼  이름 / N주 / 평가금액 / 손익 (%)  이 반복되는 글자.
  *     평단 = (평가금액 − 손익) ÷ 수량. 손익 %로 검산하고, 부호가 빠졌거나 "현재가"로 보는 화면이어도 %가 맞는 쪽을 골라요.
  *     "내 기타 투자"(수량이 없는 펀드·CMA)는 건너뛰어요.
+ *   parseTradeHistory(text, lists, aliases) → { recs, note }
+ *     거래 내역의 건마다 날짜·매수/매도·종목·수량·금액 (원·달러). 한 건씩 / 열 따로 모두 (농협 아이폰 글자는 열 따로)
  *   parseTrades(text) → { buys: [{ date, amt }], sells, note }
- *     거래 내역의 날짜·구매/판매·수량·1주 가격(또는 금액) → 나눠 산 평균 환율 칸에 넣을 구매 건 (달러만)
+ *     위 거래 내역 읽기에서 달러 구매 건만 → 나눠 산 평균 환율 칸
+ *   looksLikeTrades(text) — 날짜와 매수/매도 글자가 함께 있으면 거래 내역 화면
  *
  * lists: { kr, us } — stock-search.js loadStockList의 결과 (받지 못한 쪽은 null)
  * aliases: { 비교글자: { kind, code } } — 사용자가 직접 골라 준 이름 (다음부터 바로 찾게)
@@ -46,7 +49,9 @@ const num = (s) => parseFloat(s.replace(/,/g, ''));
  */
 function tokenize(text, trade = false) {
     const out = [];
+    let ln = 0;
     for (const raw of text.replace(/\r/g, '').split('\n')) {
+        ln++;
         let line = raw.replace(/[|•·]/g, ' ').trim();
         if (!line) continue;
         const found = [];
@@ -96,8 +101,10 @@ function tokenize(text, trade = false) {
                 i--;
             }
         }
-        if (/(평균|평단|매입가|매수가|주당)/.test(raw)) found.filter(f => f.t === 'money').forEach(f => { f.per = true; });
-        if (/(매입금액|매수금액|투자원금|원금)/.test(raw)) found.filter(f => f.t === 'money').forEach(f => { f.cost = true; });
+        if (/(평균|평단|매입가|매수가|주당)/.test(raw) || (trade && /(체결가|체결단가|단가)/.test(raw))) found.filter(f => f.t === 'money').forEach(f => { f.per = true; });
+        if (!trade && /(매입금액|매수금액|투자원금|원금)/.test(raw)) found.filter(f => f.t === 'money').forEach(f => { f.cost = true; });
+        if (trade && /(수수료|제세금|세금|거래세|정산|예수금|잔고|잔액)/.test(raw)) found.filter(f => f.t === 'money').forEach(f => { f.skip = true; });
+        found.forEach(f => { f.ln = ln; });
         out.push(...found);
     }
     return out;
@@ -301,57 +308,151 @@ export function parseHoldings(text, lists, aliases = {}) {
 
 /* ---------- 거래 내역 ---------- */
 
+/** 날짜와 매수/매도 글자가 함께 있으면 거래 내역 화면 (보유 화면에는 날짜가 없어요) */
+export function looksLikeTrades(text) {
+    const toks = tokenize(text, true);
+    return toks.some(t => t.t === 'date') && toks.some(t => t.t === 'side');
+}
+
 /**
- * 거래 내역 글자 읽기 → 구매 건 { date, amt } (달러)
- * 건마다: 구매/판매 글자, 수량(N주), 1주 가격 또는 금액, 날짜(그 건 앞에 나온 마지막 날짜)
+ * 거래 내역 글자 읽기 — 건마다 { date, side, raw, stock, qty, amt, price, cur }
+ *   한 건씩(토스): 날짜 → 구매 N주 → 1주 $가격 → (금액) → 다음 날짜 …
+ *   열 따로(농협 아이폰): "날짜 코스피매수 / 종목" 묶음들 → "N주 / 매수 금액원" 쌍들 (같은 순서)
+ * 줄 서기: 머리 글자(날짜·매수/매도·종목)와 값(수량·금액)이 각자 앞에서부터 차례로 건을 채워요.
+ *   지금 건의 칸이 차 있으면 다음 건으로, 다음 건이 없으면 새 건.
+ *   · 값이 있는 줄의 "매수/매도"("매수 1,036,000원")는 새 건이 아니라 그 값의 건에 붙어요.
+ *   · 목록에 없는 이름(아이콘 글자 "SAMSUNG")은 목록에 있는 이름이 오면 바뀌고, 목록에 있는 이름 뒤에 오면 버려요.
+ *   · 날짜·종목이 빠진 건은 앞 건을 따라요 (한 날짜에 여러 건, 종목 하나의 거래 내역 화면).
+ * @param {string} text
+ * @param {{ kr, us } | null} lists - 종목 목록 (없으면 이름만)
+ * @returns {{ recs: Array<{ seq, date, side, raw, stock, qty, amt, price, cur }>, bad: number, desc: boolean, note: string }}
+ *   seq: 글자 순서 · desc: 최신 건이 위 (농협·토스) · bad: 수량·금액을 다 못 읽은 건
+ */
+export function parseTradeHistory(text, lists = null, aliases = {}) {
+    const toks = tokenize(text, true);
+    const recs = [];
+    const lineSide = new Map();   // 값이 있는 줄의 매수/매도
+    const dataLine = new Set(toks.filter(t => t.t === 'qty' || (t.t === 'money' && !t.skip)).map(t => t.ln));
+    for (const t of toks) if (t.t === 'side' && dataLine.has(t.ln)) lineSide.set(t.ln, t.v);
+    const make = () => { const r = { date: null, side: null, raw: null, stock: null, qty: null, per: null, totals: [], cur: null }; recs.push(r); return r; };
+    let h = -1;   // 머리 글자가 마지막으로 채운 건
+    let d = -1;   // 값이 마지막으로 채운 건
+    const hasData = (r) => r.qty != null || r.per != null || r.totals.length > 0;
+    // 머리 글자는 아직 값을 받지 않은 건에만 (값을 받은 건 뒤의 날짜·이름은 다음 건의 것 — 한 건씩 모양)
+    const headTo = (key) => {
+        if (h >= 0 && recs[h][key] == null && !hasData(recs[h])) return recs[h];
+        h++;
+        while (recs[h] && hasData(recs[h])) h++;
+        return recs[h] ?? make();
+    };
+    const dataTo = (empty) => {
+        if (d >= 0 && empty(recs[d])) return recs[d];
+        if (recs[d + 1] && empty(recs[d + 1])) { d++; return recs[d]; }
+        return null;
+    };
+    const putData = (r, tk) => {
+        r.cur ??= tk.cur ?? null;
+        const side = lineSide.get(tk.ln);
+        if (side && !r.side) r.side = side;
+    };
+    for (const tk of toks) {
+        if (tk.t === 'date') headTo('date').date = tk.v;
+        else if (tk.t === 'side') {
+            if (!dataLine.has(tk.ln)) headTo('side').side = tk.v;
+        } else if (tk.t === 'name') {
+            const stock = lists ? matchName(tk.v, lists, aliases) : null;
+            const cur = h >= 0 ? recs[h] : null;
+            if (cur && cur.raw != null) {
+                if (!cur.stock && stock) Object.assign(cur, { raw: tk.v, stock });   // 아이콘 글자 → 진짜 이름
+                else if (!stock) { /* 아이콘 글자·안내 글자는 버려요 */ }
+                else { const r = headTo('raw'); Object.assign(r, { raw: tk.v, stock }); }
+                continue;
+            }
+            if (!stock && !lists) continue;
+            if (!stock && !recs.length) { const r = make(); h = 0; Object.assign(r, { raw: tk.v }); continue; }   // 맨 앞 아이콘 글자 (뒤에 진짜 이름이 오면 바뀌어요)
+            if (!stock) continue;
+            Object.assign(headTo('raw'), { raw: tk.v, stock });
+        } else if (tk.t === 'qty') {
+            let r = dataTo(x => x.qty == null);
+            if (!r) { d = recs.length; r = make(); }
+            r.qty = tk.v;
+            putData(r, tk);
+        } else if (tk.t === 'money' && !tk.skip) {
+            if (tk.per) {
+                let r = dataTo(x => x.per == null);
+                if (!r) { d = recs.length; r = make(); }
+                r.per = tk.v;
+                putData(r, tk);
+            } else {
+                let r = dataTo(x => !x.totals.length);
+                if (!r) {
+                    // 금액이 둘인 건(체결금액·정산금액)은 지금 건에, 아니면 새 건
+                    if (d >= 0 && recs[d].qty != null && !recs[d + 1]) r = recs[d];
+                    else { d = recs.length; r = make(); }
+                }
+                r.totals.push(tk.v);
+                putData(r, tk);
+            }
+        }
+    }
+    // 아이콘 글자만 있고 아무것도 못 받은 건은 버려요
+    const kept = recs.filter(r => r.qty != null || r.per != null || r.totals.length || r.date || r.side);
+    // 날짜·종목이 빠진 건은 앞 건을 (맨 앞이면 뒤 건을) 따라요
+    for (const key of ['date', 'raw']) {
+        kept.forEach((r, i) => {
+            if (r[key] != null) return;
+            const from = kept.slice(0, i).reverse().find(x => x[key] != null) ?? kept.slice(i + 1).find(x => x[key] != null);
+            if (from) { r[key] = from[key]; if (key === 'raw') r.stock = from.stock; }
+        });
+    }
+    const out = [];
+    let bad = 0;
+    kept.forEach((r, seq) => {
+        let amt = null;
+        if (r.per != null && r.qty) {
+            amt = r.per * r.qty;
+            const near = r.totals.find(v => Math.abs(v - amt) <= Math.max(0.05, amt * 0.01));
+            if (near) amt = near;   // 화면의 합계가 가격 × 수량과 거의 같으면 그 금액 (반올림 차이)
+        } else if (r.totals.length) amt = Math.max(...r.totals);
+        if (!(r.qty > 0) || !(amt > 0)) { bad++; return; }
+        out.push({ seq, date: r.date ?? '', side: r.side ?? 'buy', sideKnown: !!r.side, raw: r.raw ?? '', stock: r.stock,
+            qty: r.qty, amt: r.cur === 'usd' ? Math.round(amt * 100) / 100 : amt, price: amt / r.qty, cur: r.cur ?? 'krw' });
+    });
+    // 겹친 건(캡처 여러 장): 날짜·매수매도·종목·수량·금액이 같으면 하나만
+    const seen = new Set();
+    const recsOut = out.filter(r => {
+        const key = [r.date, r.side, r.stock ? `${r.stock.kind}:${r.stock.code}` : normalize(r.raw), r.qty, r.amt].join('|');
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+    });
+    const dated = recsOut.filter(r => r.date);
+    const desc = dated.length > 1 && dated[0].date > dated.at(-1).date;
+    const notes = [];
+    if (!recsOut.length) notes.push('매수·매도 건을 찾지 못했어요. 날짜·매수/매도·수량·금액이 보이는 거래 내역 화면인지 확인해 주세요.');
+    if (bad) notes.push(`수량·금액을 다 읽지 못한 ${bad}건은 뺐어요 (잘린 줄일 수 있어요).`);
+    if (out.length > recsOut.length) notes.push(`겹친 ${out.length - recsOut.length}건은 하나만 넣었어요.`);
+    return { recs: recsOut, bad, desc, note: notes.join(' ') };
+}
+
+/**
+ * 나눠 산 평균 환율 칸용: 거래 내역 → 달러 구매 건 { date, amt }
  * @returns {{ buys: Array<{ date, amt, qty, price }>, sells: number, nodate: number, note: string }}
  */
 export function parseTrades(text) {
-    const toks = tokenize(text, true);
-    const trades = [];
-    let date = '';
-    let cur = null;
-    for (const tk of toks) {
-        if (tk.t === 'date') {
-            date = tk.v;
-            if (cur && !cur.date) cur.date = tk.v;
-            if (cur && cur.qty && cur.money.length) cur = null;   // 다음 건의 날짜
-            continue;
-        }
-        if (tk.t === 'side') {
-            cur = { side: tk.v, date, qty: null, money: [] };
-            trades.push(cur);
-            continue;
-        }
-        if (!cur) continue;
-        if (tk.t === 'qty' && cur.qty == null) cur.qty = tk.v;
-        else if (tk.t === 'money') cur.money.push(tk);
-    }
+    const { recs } = parseTradeHistory(text);
     const buys = [];
     let sells = 0;
     let nodate = 0;
     let krwOnly = 0;
-    for (const t of trades) {
+    for (const t of recs) {
         if (t.side === 'sell') { sells++; continue; }
-        const usd = t.money.filter(m => m.cur === 'usd');
-        if (!usd.length) { if (t.money.length) krwOnly++; continue; }
-        const per = usd.find(m => m.per);
-        const totals = usd.filter(m => !m.per);
-        let amt = null;
-        if (per && t.qty) {
-            amt = per.v * t.qty;
-            // 화면의 합계 금액이 가격 × 수량과 거의 같으면 그 금액 그대로 (수수료·반올림 차이)
-            const near = totals.find(m => Math.abs(m.v - amt) <= Math.max(0.05, amt * 0.01));
-            if (near) amt = near.v;
-        } else if (totals.length) {
-            amt = Math.max(...totals.map(m => m.v));
-        } else if (per) amt = per.v;
-        if (!(amt > 0)) continue;
+        if (t.cur !== 'usd') { krwOnly++; continue; }
         if (!t.date) nodate++;
-        buys.push({ date: t.date, amt: Math.round(amt * 100) / 100, qty: t.qty, price: per?.v ?? null });
+        buys.push({ date: t.date, amt: t.amt, qty: t.qty, price: Math.round(t.price * 10000) / 10000 });
     }
     const notes = [];
-    if (!trades.length) notes.push('구매·판매 글자를 찾지 못했어요. 거래 내역 화면의 글자를 붙여 넣었는지 확인해 주세요.');
+    if (!recs.length) notes.push('구매·판매 글자를 찾지 못했어요. 거래 내역 화면의 글자를 붙여 넣었는지 확인해 주세요.');
     if (krwOnly) notes.push(`원화 금액만 있는 ${krwOnly}건은 뺐어요 (달러 금액이 필요해요).`);
     if (nodate) notes.push(`날짜를 못 찾은 ${nodate}건은 날짜를 직접 넣어 주세요.`);
     return { buys, sells, nodate, note: notes.join(' ') };

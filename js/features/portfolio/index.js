@@ -46,7 +46,7 @@ import { etfTaxOf } from './etf-tax.js';
 import { won, wonPrecise } from '../../core/format.js';
 import { askConfirm, askText, showText } from '../../core/confirm-dialog.js';
 import { persistState, checkPersist, requestPersist } from '../../core/storage-guard.js';
-import { afterBuy, sellResult, today, realizedOf } from './trade.js';
+import { afterBuy, sellResult, today, realizedOf, replayTrades } from './trade.js';
 import { detailTabsHtml, buyFormHtml, sellFormHtml, logHtml, backupHtml } from './trade-view.js';
 import { downloadBackup, readBackup, readBackupText, copyBackup } from './backup.js';
 import { snapshotOf, inRange, whatIf, PERIODS, MODES, RANGES } from './history.js';
@@ -55,7 +55,7 @@ import { loadPerf, perfFor, tickerOf, BENCH } from './perf-data.js';
 import { dividendsOf } from './dividend.js';
 import { dividendHtml } from './dividend-view.js';
 import { sectorOf } from './sector.js';
-import { parseHoldings, parseTrades, normalize } from './paste-import.js';
+import { parseHoldings, parseTrades, parseTradeHistory, looksLikeTrades, normalize } from './paste-import.js';
 import { pasteHtml } from './paste-view.js';
 
 const AUTO_REFRESH_MS = 30 * 1000;
@@ -322,9 +322,12 @@ export default {
         /**
          * open: 칸을 열었는지 · text: 붙인 글자 · rows: 미리 보기 줄 · note·warn: 안내 글자
          * target: [종목 고르기]를 누른 줄 id (위 검색 칸에서 고르면 그 줄의 종목으로)
-         * 줄: { id, raw, parsed, stock, qtyText, avgText, krwAvg, warns, tips, existing, act: 'add'|'skip'|'replace'|'same', checked }
+         * mode: 'hold' 보유 화면 | 'trade' 거래 내역 · date: 보유 화면 매수일 (거래 내역은 날짜를 못 읽은 건의 날짜)
+         * 보유 줄: { id, raw, parsed, stock, qtyText, avgText, krwAvg, warns, tips, existing, act: 'add'|'skip'|'replace'|'same', checked }
+         * 거래 내역 줄(종목마다): { id, kind: 'trade', raw, stock, recs: [건], existing, act: 'add'|'skip'|'merge'|'replace', checked, result, warns, tips }
+         *   건: { id, date, side, qty, amt, cur, price, unit(종목 통화 1주 가격), on(체크), dup(매매 기록에 이미 있음), order }
          */
-        const paste = { open: false, text: '', rows: [], note: '', warn: false, target: null };
+        const paste = { open: false, text: '', rows: [], note: '', warn: false, target: null, mode: 'hold', date: today() };
         let pasteSeq = 0;
         const pasteRow = (id) => paste.rows.find(r => r.id === id);
         const sameStock = (a, b) => a && b && a.kind === b.kind && a.code === b.code;
@@ -379,12 +382,14 @@ export default {
             draw();
             const [kr, us] = await Promise.allSettled([loadStockList('kr'), loadStockList('us')]);
             const lists = { kr: kr.status === 'fulfilled' ? kr.value : null, us: us.status === 'fulfilled' ? us.value : null };
-            const res = parseHoldings(paste.text, lists, store.getAliases());
             // 줄을 새로 만들어요 (morph는 이미 친 칸의 글자를 바꾸지 못해서, 지난번 줄의 칸을 지워요)
             view.querySelector('.pf-paste-rows')?.remove();
             slot('paste').__html = '';
             paste.rows = [];
             paste.target = null;
+            if (looksLikeTrades(paste.text)) return readTrades(lists);
+            paste.mode = 'hold';
+            const res = parseHoldings(paste.text, lists, store.getAliases());
             for (const p of res.rows) {
                 const r = { id: `p${++pasteSeq}`, raw: p.raw, parsed: p };
                 paste.rows.push(r);
@@ -406,7 +411,7 @@ export default {
          * 시세를 못 받으면 줄에 경고만 남아요 (paste-import.js의 qtyOdd).
          */
         async function fixOddQty() {
-            const odd = paste.rows.filter(r => r.parsed.qtyOdd && r.stock?.kind === 'us' && r.parsed.value > 0);
+            const odd = paste.rows.filter(r => r.parsed?.qtyOdd && r.stock?.kind === 'us' && r.parsed.value > 0);
             if (!odd.length || !isOnline()) return;
             let quotes;
             try {
@@ -435,8 +440,158 @@ export default {
             draw();
         }
 
-        /** [N종목 담기]: 새 종목은 담고, [바꾸기]를 고른 종목은 수량·평단을 바꿔요 */
+        /* ---------- 거래 내역 (건마다 날짜·매수/매도·수량·금액) ---------- */
+
+        /** 거래 내역 글자 → 종목마다 한 줄 (건별 목록) */
+        function readTrades(lists) {
+            const res = parseTradeHistory(paste.text, lists, store.getAliases());
+            paste.mode = 'trade';
+            const groups = new Map();
+            for (const x of res.recs) {
+                const key = x.stock ? `${x.stock.kind}:${x.stock.code}` : `?${normalize(x.raw)}`;
+                if (!groups.has(key)) groups.set(key, []);
+                groups.get(key).push(x);
+            }
+            for (const list of groups.values()) {
+                const r = {
+                    id: `p${++pasteSeq}`, kind: 'trade', raw: list[0].raw,
+                    recs: list.map(x => ({ ...x, id: `t${++pasteSeq}`, on: true, order: res.desc ? -x.seq : x.seq })),
+                };
+                paste.rows.push(r);
+                setTradeStock(r, list[0].stock);
+            }
+            const notes = [];
+            if (res.recs.length) notes.push(`거래 내역으로 읽었어요 · ${groups.size}종목 ${res.recs.length}건. 건마다 확인하고 담으세요.`);
+            if (res.note) notes.push(res.note);
+            if (!lists.kr || !lists.us) notes.push('종목 목록을 다 받지 못해서 이름을 못 맞춘 종목이 있을 수 있어요.');
+            Object.assign(paste, { note: notes.join(' '), warn: !res.recs.length });
+            draw();
+        }
+
+        /** 건의 1주 가격을 종목 통화로 (미국 종목인데 원화 금액이면 기준 환율로 나눠요) */
+        const unitOf = (x, stock) => {
+            if (stock?.kind === 'us' && x.cur === 'krw') return x.price / getFx();
+            if (stock?.kind === 'kr' && x.cur === 'usd') return x.price * getFx();
+            return x.price;
+        };
+
+        /** 거래 내역 줄의 종목을 정해요 (읽을 때, [종목 고르기]) — 매매 기록에 이미 있는 건 표시, 기본 선택, 계산 */
+        function setTradeStock(r, stock) {
+            r.stock = stock;
+            r.existing = stock ? store.findHolding(stock.kind, stock.code) : null;
+            const done = stock ? store.getTrades().filter(t => t.kind === stock.kind && t.code === stock.code) : [];
+            for (const x of r.recs) {
+                x.unit = unitOf(x, stock);
+                x.dup = done.some(t => t.side === x.side && t.date === x.date && Math.abs(t.qty - x.qty) < 1e-6
+                    && Math.abs(t.price - x.unit) <= x.unit * 0.005);
+            }
+            r.act = r.existing ? 'merge' : 'add';
+            calcTrade(r);
+            r.checked = !!stock && activeRecs(r).length > 0;
+        }
+
+        /** 담을 건: 체크한 건 (기록 더하기면 매매 기록에 이미 있는 건 빼고), 날짜순 */
+        function activeRecs(r) {
+            return r.recs.filter(x => x.on && !(r.act === 'merge' && x.dup))
+                .sort((a, b) => (a.date || paste.date).localeCompare(b.date || paste.date) || a.order - b.order);
+        }
+
+        /** 거래 내역 줄 계산: 기록 더하기는 지금 보유에 이어서, 새로 담기·바꾸기는 0주에서 날짜순으로 */
+        function calcTrade(r) {
+            const s = r.stock;
+            r.warns = [];
+            r.tips = [];
+            const base = r.act === 'merge' && r.existing ? r.existing : { kind: s?.kind ?? 'kr', qty: 0, avg: 0, buyFx: null };
+            r.result = replayTrades(base, activeRecs(r).map(x => ({ side: x.side, qty: x.qty, price: x.unit })), getFx());
+            if (r.result.short > 0) r.warns.push(`가진 수량보다 ${textOf(r.result.short)}주 더 판 기록이 있어요. 앞선 매수 기록이 빠진 것 같아요 (그 매도는 가진 만큼만 계산해요).`);
+            if (s?.kind === 'us' && r.recs.some(x => x.cur === 'krw')) r.warns.push(`원화 금액이라 기준 환율 ${wonPrecise(getFx())}원으로 달러 가격을 계산했어요. 달러 금액이 보이는 화면이 정확해요.`);
+            if (s?.kind === 'kr' && r.recs.some(x => x.cur === 'usd')) r.warns.push('달러 금액을 기준 환율로 원화로 바꿨어요. 가격을 확인해 주세요.');
+            if (s?.kind === 'kr' && r.recs.some(x => !Number.isInteger(x.qty))) r.warns.push('국내 주식 수량은 정수예요. 수량을 확인해 주세요.');
+            if (r.recs.some(x => !x.date)) r.warns.push('날짜를 못 읽은 건이 있어요. 위 날짜 칸의 날짜로 기록해요.');
+            if (r.recs.some(x => !x.sideKnown)) r.warns.push('매수/매도를 못 읽은 건(?)은 매수로 봤어요. 확인해 주세요.');
+            if (r.act === 'merge' && r.recs.some(x => x.dup)) r.tips.push('매매 기록에 이미 있는 건은 빼고 지금 보유에 이어서 계산해요.');
+            if (r.act === 'replace') r.tips.push('지금 보유를 이 거래 내역만으로 다시 계산한 값으로 바꿔요 (매매 기록에 "고침"으로 남아요).');
+        }
+
+        /** 거래 내역 담기: 건마다 실제 날짜로 매수·매도 기록, 보유 종목은 날짜순으로 계산한 값 */
+        async function applyTrades() {
+            const todo = paste.rows.filter(r => r.kind === 'trade' && r.checked && r.stock && r.act !== 'skip' && activeRecs(r).length);
+            if (!todo.length) return;
+            const bad = todo.find(r => r.stock.kind === 'kr' && activeRecs(r).some(x => !Number.isInteger(x.qty)));
+            if (bad) {
+                Object.assign(paste, { note: `${bad.stock.name}: 국내 주식 수량은 정수예요. 수량이 이상한 건의 체크를 빼 주세요.`, warn: true });
+                return draw();
+            }
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(paste.date) || paste.date > today()) {
+                Object.assign(paste, { note: '날짜 칸을 오늘이나 그 전 날짜로 넣어 주세요.', warn: true });
+                return draw();
+            }
+            Object.assign(paste, { note: '담는 중… (미국 종목은 건마다 그날 환율을 받아요)', warn: false });
+            draw();
+            // 미국 종목: 건마다 그날 기준 환율 (못 받으면 지금 기준 환율)
+            const fxOf = new Map();
+            const usDates = [...new Set(todo.filter(r => r.stock.kind === 'us').flatMap(r => activeRecs(r).map(x => x.date || paste.date)))];
+            if (isOnline()) {
+                await Promise.all(usDates.map(async (dt) => {
+                    try { fxOf.set(dt, (await fxOnDate(dt)).rate); } catch (err) { console.warn('[포트폴리오] 거래 내역 환율:', dt, err); }
+                }));
+            }
+            const settings = store.getSettings();
+            let stocks = 0;
+            let count = 0;
+            for (const r of todo) {
+                const s = r.stock;
+                const us = s.kind === 'us';
+                const ex = store.findHolding(s.kind, s.code);
+                let h = r.act === 'merge' && ex ? { ...ex } : { ...stockOf(s), qty: 0, avg: 0, buyFx: null };
+                for (const x of activeRecs(r)) {
+                    const date = x.date || paste.date;
+                    const fx = us ? (fxOf.get(date) ?? getFx()) : undefined;
+                    const base = { date, kind: s.kind, code: s.code, name: s.name, price: x.unit, qty: x.qty, ...(us ? { fx } : {}) };
+                    // 바꾸기·새로 담기에서도 매매 기록에 이미 있는 건은 기록을 또 남기지 않아요 (계산에는 넣어요)
+                    if (x.side === 'buy') {
+                        h = { ...h, ...afterBuy(h, { price: x.unit, qty: x.qty, fx }, getFx()) };
+                        if (!x.dup) { store.addTrade({ ...base, side: 'buy' }); count++; }
+                    } else {
+                        if (!(h.qty > 0)) continue;
+                        const res = sellResult(h, { price: x.unit, qty: x.qty, fx }, settings, etfOf, getFx());
+                        if (!x.dup) { store.addTrade({ ...base, side: 'sell', qty: res.qty, realized: res.realized, fee: res.fee, tax: res.tax, avg: h.avg }); count++; }
+                        h = res.rest > 0 ? { ...h, qty: res.rest } : { ...h, qty: 0, avg: 0, buyFx: null };
+                    }
+                }
+                const after = { qty: h.qty, avg: h.avg, buyFx: us ? h.buyFx ?? null : null };
+                if (ex) {
+                    if (r.act === 'replace') {
+                        store.addTrade({ date: today(), side: 'edit', kind: ex.kind, code: ex.code, name: ex.name, price: after.avg, qty: after.qty,
+                            before: { avg: ex.avg, qty: ex.qty, buyFx: ex.buyFx ?? null }, after });
+                    }
+                    if (after.qty > 0) store.updateHolding(ex.id, after);
+                    else store.removeHolding(ex.id);
+                } else if (after.qty > 0) store.addHolding({ ...stockOf(s), ...after });
+                stocks++;
+            }
+            showToast(`${stocks}종목 · 매매 기록 ${count}건을 담았어요`);
+            closePaste();
+        }
+
+        /** 담은 뒤: 붙인 글자는 지워요 (계좌 내용이 이 화면에 남지 않게) */
+        function closePaste() {
+            Object.assign(paste, { open: false, text: '', rows: [], note: '', warn: false, target: null, mode: 'hold', date: today() });
+            slot('paste').__html = '';
+            addOpen = false;
+            if (folded('list')) store.setFold('list', false);
+            requestPersist().then(draw);
+            draw();
+            load();
+        }
+
+        /** [N종목 담기]: 새 종목은 담고, [바꾸기]를 고른 종목은 수량·평단을 바꿔요 (거래 내역이면 applyTrades) */
         function applyPaste() {
+            if (paste.mode === 'trade') return applyTrades();
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(paste.date) || paste.date > today()) {
+                Object.assign(paste, { note: '매수일을 오늘이나 그 전 날짜로 넣어 주세요.', warn: true });
+                return draw();
+            }
             const todo = paste.rows.filter(r => r.checked && r.stock);
             const vals = [];
             for (const r of todo) {
@@ -470,21 +625,14 @@ export default {
                     replaced++;
                 } else {
                     store.addHolding({ ...stockOf(s), qty, avg, buyFx: null });
-                    store.addTrade({ date: today(), side: 'buy', kind: s.kind, code: s.code, name: s.name, price: avg, qty,
+                    store.addTrade({ date: paste.date, side: 'buy', kind: s.kind, code: s.code, name: s.name, price: avg, qty,
                         ...(s.kind === 'us' ? { fx: getFx() } : {}) });
                     added++;
                 }
             }
             const done = [added ? `${added}종목을 담았어요` : '', replaced ? `${replaced}종목을 바꿨어요` : ''].filter(Boolean).join(' · ');
             showToast(done || '바뀐 종목이 없어요');
-            // 붙인 글자는 담은 뒤 지워요 (계좌 내용이 이 화면에 남지 않게)
-            Object.assign(paste, { open: false, text: '', rows: [], note: '', warn: false, target: null });
-            slot('paste').__html = '';
-            addOpen = false;
-            if (folded('list')) store.setFold('list', false);
-            requestPersist().then(draw);
-            draw();
-            load();
+            closePaste();
         }
 
         /** 나눠 산 평균 환율 칸 [글자 붙여넣기]: 거래 내역 글자 → 구매 건 줄 */
@@ -541,7 +689,7 @@ export default {
             const addCard = view.querySelector('.pf-add');
             addCard.hidden = !(addOpen || picked || paste.open || !holdings.length);
             addCard.querySelector('[data-add-close]').hidden = !holdings.length;
-            morph(slot('paste'), pasteHtml(paste, { checkedCount: paste.rows.filter(r => r.checked && r.stock).length }));
+            morph(slot('paste'), pasteHtml(paste, { checkedCount: paste.rows.filter(r => r.checked && r.stock).length, today: today() }));
             drawForm();
             if (!holdings.length) {
                 morph(slot('summary'), emptyHtml());
@@ -800,6 +948,16 @@ export default {
         function pick(stock, fromStockPage = false) {
             // [종목 고르기]를 누른 줄이 있으면 그 줄의 종목으로 (다음부터 같은 이름은 바로 찾게 기억해요)
             const target = !fromStockPage && paste.target ? pasteRow(paste.target) : null;
+            if (target?.kind === 'trade') {
+                paste.target = null;
+                if (target.raw) store.setAlias(normalize(target.raw), stock);
+                setTradeStock(target, stock);
+                searchBox.clear();
+                slot('paste').__html = '';
+                draw();
+                requestAnimationFrame(() => view.querySelector(`[data-paste-row="${target.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+                return;
+            }
             if (target) {
                 paste.target = null;
                 store.setAlias(normalize(target.raw), stock);
@@ -1172,6 +1330,11 @@ export default {
             }
             // 캡처 글자로 담기: 붙인 글자 · 미리 보기 줄의 수량·평단
             if (t.matches('[data-paste-text]')) { paste.text = t.value; return; }
+            if (t.matches('[data-paste-date]')) {
+                paste.date = t.value;
+                paste.rows.filter(r => r.kind === 'trade').forEach(calcTrade);   // 날짜 없는 건의 순서가 바뀔 수 있어요
+                return;
+            }
             if (t.matches('[data-paste-qty], [data-paste-avg]')) {
                 formatInput(t);
                 const r = pasteRow(t.dataset.pasteQty ?? t.dataset.pasteAvg);
@@ -1277,9 +1440,24 @@ export default {
                 ui.logCode = t.value;
                 remember();
                 draw();
+            } else if (t.matches('[data-paste-rec]')) {
+                const [rid, xid] = t.dataset.pasteRec.split(':');
+                const r = pasteRow(rid);
+                const x = r?.recs.find(y => y.id === xid);
+                if (!x) return;
+                x.on = t.checked;
+                calcTrade(r);
+                r.checked = !!r.stock && r.act !== 'skip' && activeRecs(r).length > 0;
+                draw();
             } else if (t.matches('[data-paste-check]')) {
                 const r = pasteRow(t.dataset.pasteCheck);
                 if (!r) return;
+                if (r.kind === 'trade') {
+                    r.checked = t.checked;
+                    if (r.existing) r.act = t.checked ? (r.act === 'skip' ? 'merge' : r.act) : 'skip';
+                    calcTrade(r);
+                    return draw();
+                }
                 r.checked = t.checked;
                 if (r.existing) r.act = t.checked ? 'replace' : 'skip';   // 이미 담긴 종목: 체크 = 바꾸기
                 draw();
@@ -1384,7 +1562,7 @@ export default {
             }
             if (t('[data-paste-close]')) { paste.open = false; paste.target = null; return draw(); }
             if (t('[data-paste-clear]')) {
-                Object.assign(paste, { text: '', rows: [], note: '', warn: false, target: null });
+                Object.assign(paste, { text: '', rows: [], note: '', warn: false, target: null, mode: 'hold' });
                 const box = view.querySelector('[data-paste-text]');
                 if (box) box.value = '';
                 slot('paste').__html = '';
@@ -1396,7 +1574,11 @@ export default {
             if (pAct) {
                 const [id, act] = pAct.dataset.pasteAct.split(':');
                 const r = pasteRow(id);
-                if (r) Object.assign(r, { act, checked: act === 'replace' });
+                if (r?.kind === 'trade') {
+                    r.act = act;
+                    calcTrade(r);
+                    r.checked = act !== 'skip' && activeRecs(r).length > 0;
+                } else if (r) Object.assign(r, { act, checked: act === 'replace' });
                 return draw();
             }
             const pFind = t('[data-paste-find]');
@@ -1408,7 +1590,7 @@ export default {
                 draw();
                 // 위 검색 칸에 캡처 이름을 넣어 바로 찾아 보게 (못 찾으면 코드나 다른 이름으로 다시)
                 const input = searchBox.input;
-                input.value = r.raw.replace(/\bETF\b/gi, '').trim();
+                input.value = (r.raw ?? '').replace(/\bETF\b/gi, '').trim();
                 input.scrollIntoView({ block: 'center', behavior: 'smooth' });
                 input.focus({ preventScroll: true });
                 input.dispatchEvent(new Event('input', { bubbles: true }));

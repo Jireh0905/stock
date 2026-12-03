@@ -58,6 +58,30 @@ export function sellResult(h, sell, settings, etfOf, baseFx) {
     };
 }
 
+/**
+ * 거래 내역 여러 건을 날짜순으로 이어서 적용 (이동평균법 — 국내 증권사와 같은 방식)
+ *   매수: 평단 섞기 (afterBuy) · 매도: 평단 그대로 수량만 줄여요
+ * @param {{ kind, qty, avg, buyFx }} start - 시작 보유 (새 종목은 0주)
+ * @param {Array<{ side: 'buy'|'sell', qty, price, fx? }>} recs - 날짜순, price는 종목 통화
+ * @param {number} baseFx - 기준 환율 (미국 종목 매수 환율이 없을 때)
+ * @returns {{ qty, avg, buyFx, short: number }} short: 가진 수량보다 더 판 수량 (앞선 매수 기록이 빠진 경우)
+ */
+export function replayTrades(start, recs, baseFx) {
+    let h = { ...start };
+    let short = 0;
+    for (const r of recs) {
+        if (r.side === 'buy') {
+            h = { ...h, ...afterBuy(h, r, baseFx) };
+            continue;
+        }
+        const q = Math.min(r.qty, h.qty);
+        short += r.qty - q;
+        h = { ...h, qty: tidy(h.qty - q) };
+        if (!(h.qty > 0)) h = { ...h, qty: 0, avg: 0, buyFx: null };
+    }
+    return { qty: h.qty, avg: h.avg, buyFx: h.buyFx ?? null, short: tidy(short) };
+}
+
 /** 오늘 날짜 'YYYY-MM-DD' (내 기기 시간) */
 export function today() {
     const d = new Date();

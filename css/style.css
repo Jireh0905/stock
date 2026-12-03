@@ -1893,6 +1893,26 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
 .pf-paste-act .mini-btn { margin-left: 0; }
 .pf-paste-new { color: var(--primary); font-weight: 600; }
 .pf-paste-apply { width: 100%; height: 46px; margin: 8px 0 0; }
+/* 보유 화면 매수일 · 거래 내역 날짜 없는 건의 날짜 */
+.pf-paste-date { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 10px; margin: 10px 0 0; }
+.pf-paste-date .field-label { margin: 0; }
+.pf-paste-date input { height: 38px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; font-size: 0.875rem; }
+.pf-paste-date .hint { grid-column: 1 / -1; margin: 0; }
+/* 거래 내역: 계산 결과 · 건별 목록 */
+.pf-paste-sum { margin: 6px 0 0 26px; font-size: 0.875rem; font-weight: 600; color: var(--text); }
+.pf-paste-recs { margin: 6px 0 0; padding: 0; list-style: none; font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
+.pf-paste-recs li { padding: 6px 0 6px 26px; border-top: 1px dashed var(--border); }
+.pf-paste-recs li.is-off { opacity: 0.5; }
+.pf-paste-recs label { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin-left: -26px; cursor: pointer; }
+.pf-paste-recs input { width: 18px; height: 18px; flex: none; margin: 0; accent-color: var(--primary); }
+.pf-rec-date { color: var(--text-2); }
+.pf-rec-side { font-weight: 700; }
+.pf-rec-side.buy { color: var(--up); }
+.pf-rec-side.sell { color: var(--down); }
+.pf-rec-amt { margin-left: auto; font-weight: 600; }
+.pf-paste-recs small { display: block; margin-top: 2px; font-size: 0.75rem; color: var(--text-3); }
+.pf-paste-act .segmented.pf-paste-act3 { grid-template-columns: auto auto auto; }
+.pf-paste-act .segmented.pf-paste-act3 button { padding: 0 10px; }
 .pf-paste-apply:disabled { opacity: 0.5; cursor: default; }
 
 /* 요약 */
