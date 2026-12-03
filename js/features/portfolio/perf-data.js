@@ -11,6 +11,7 @@ import { scan } from '../../core/tradingview.js';
 import { netFetch } from '../../core/network.js';
 import { PERIODS } from './history.js';
 import { DIV_COLS } from './dividend.js';
+import { BACK_COLS } from './backfill.js';
 
 const MAX_AGE = 10 * 60 * 1000;
 export const BENCH = [['KRX:KOSPI', '코스피'], ['SP:SPX', 'S&P500']];
@@ -24,9 +25,8 @@ let cache = null;
 /** 지금 기억한 것 (이 종목 묶음 것만) */
 export const perfFor = (key) => (cache?.key === key ? cache : null);
 
-/** 1년 + 여유 일주일 치 달러-원 환율 [['2025-11-24', 1460.1], ...] */
-async function loadFxRows() {
-    const from = new Date(Date.now() - 380 * 86400000).toISOString().slice(0, 10);
+/** 1년 + 여유 일주일 치 달러-원 환율 [['2025-11-24', 1460.1], ...] (from을 주면 그날부터) */
+async function loadFxRows(from = new Date(Date.now() - 380 * 86400000).toISOString().slice(0, 10)) {
     const res = await netFetch(`https://api.frankfurter.dev/v1/${from}..?base=USD&symbols=KRW`);
     if (!res.ok) throw new Error(`환율 응답 ${res.status}`);
     const json = await res.json();
@@ -60,4 +60,30 @@ export async function loadPerf(tickers, onDone, force = false) {
         console.warn('[포트폴리오] 가정 성과:', perfRes.reason);
     }
     onDone();
+}
+
+/**
+ * 과거 채우기 자료: 매매 기록에 나온 모든 종목(다 판 종목 포함)의 기간 수익률 + 그날부터 환율
+ *   미국 종목은 매매 기록에 거래소가 없어서, 보유 중이 아니면 NASDAQ·NYSE·AMEX를 다 물어보고 값이 온 쪽을 써요.
+ * @param {Array<{ key, kind, code, exchange? }>} stocks - backfill.stockEvents 값
+ * @param {string} from - 가장 앞선 날 (미국 종목이 있으면 그날부터 환율을 받아요)
+ * @returns {Promise<{ perf: Map<string, object>, fxRows: Array | null }>} perf: 종목 키 → 칸 값
+ */
+export async function loadBackfill(stocks, from) {
+    const ask = stocks.map(s => [s, s.kind === 'kr' ? [`KRX:${s.code}`] : s.exchange ? [`${s.exchange}:${s.code}`] : ['NASDAQ', 'NYSE', 'AMEX'].map(x => `${x}:${s.code}`)]);
+    const tickers = [...new Set(ask.flatMap(a => a[1]))];
+    const hasUs = stocks.some(s => s.kind === 'us');
+    const fxFrom = new Date(Date.parse(`${from}T00:00:00Z`) - 10 * 86400000).toISOString().slice(0, 10);
+    const [scanRes, fxRes] = await Promise.allSettled([
+        tickers.length ? scan(tickers, BACK_COLS, 'global') : Promise.resolve(new Map()),
+        hasUs ? loadFxRows(fxFrom) : Promise.resolve(null),
+    ]);
+    if (scanRes.status === 'rejected') throw scanRes.reason;
+    if (fxRes.status === 'rejected') throw new Error(`환율을 받지 못했어요 (${fxRes.reason?.message ?? ''})`);
+    const perf = new Map();
+    for (const [s, ts] of ask) {
+        const row = ts.map(t => scanRes.value.get(t)).find(r => r?.close > 0);
+        if (row) perf.set(s.key, row);
+    }
+    return { perf, fxRows: fxRes.value };
 }

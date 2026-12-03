@@ -2327,6 +2327,11 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
 .pf-hist-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .pf-hist-legend i { display: inline-block; width: 16px; height: 0; border-top: 2px solid var(--text-2); }
 .pf-hist-legend i.lg-cost { border-top: 2px dashed var(--text-3); }
+.pf-hist-legend i.lg-est { border-top: 2px dotted var(--text-2); opacity: 0.7; }
+.pf-hist .mk-path.pf-est-path { stroke-dasharray: 1.5 3; stroke-linecap: round; opacity: 0.75; }
+.pf-hist .pf-dot.is-est { stroke-dasharray: 1 1.4; }
+.pf-hist-fill { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 0; }
+.pf-foot-note.is-warn { color: var(--up); }
 .pf-hist-rows { margin-top: 12px; }
 .pf-hist-rows li { padding: 7px 0; font-size: 0.8125rem; }
 

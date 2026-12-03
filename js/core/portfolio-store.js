@@ -218,9 +218,37 @@ export function recordHistory(entry) {
         if (list[i].d === entry.d) list[i] = entry;
         else list.splice(i, 0, entry);
     }
-    const cut = new Date(Date.now() - HISTORY_DAYS * 86400000).toISOString().slice(0, 10);
-    while (list.length && list[0].d < cut) list.shift();
+    cutOld(list);
     persist();
+}
+
+/** 오래된 실제 기록 지우기 (추정 기록은 5년 치라도 수가 적어서 남겨요) */
+function cutOld(list) {
+    const cut = new Date(Date.now() - HISTORY_DAYS * 86400000).toISOString().slice(0, 10);
+    for (let i = list.length - 1; i >= 0; i--) if (list[i].d < cut && !list[i].est) list.splice(i, 1);
+}
+
+/**
+ * 거래 내역으로 채운 추정 기록 넣기: 전에 채운 추정 기록은 지우고, 첫 실제 기록보다 앞선 날만 넣어요 (실제 기록이 이겨요)
+ * @returns {number} 넣은 날 수
+ */
+export function setEstHistory(entries) {
+    const list = main().history;
+    const real = list.filter(x => !x.est);
+    const first = real[0]?.d ?? '9999-12-31';
+    const add = entries.filter(x => x.d < first).map(x => ({ ...x, est: true }));
+    list.splice(0, list.length, ...add, ...real);
+    persist();
+    return add.length;
+}
+
+/** 추정 기록만 지우기 @returns {number} 지운 날 수 */
+export function clearEstHistory() {
+    const list = main().history;
+    const real = list.filter(x => !x.est);
+    const n = list.length - real.length;
+    if (n) { list.splice(0, list.length, ...real); persist(); }
+    return n;
 }
 
 /* ---------- 마지막 시세 ---------- */

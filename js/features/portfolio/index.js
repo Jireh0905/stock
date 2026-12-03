@@ -52,7 +52,8 @@ import { detailTabsHtml, buyFormHtml, sellFormHtml, logHtml, backupHtml } from '
 import { downloadBackup, readBackup, readBackupText, copyBackup } from './backup.js';
 import { snapshotOf, inRange, whatIf, PERIODS, MODES, RANGES } from './history.js';
 import { historyHtml } from './history-view.js';
-import { loadPerf, perfFor, tickerOf, BENCH } from './perf-data.js';
+import { loadPerf, perfFor, tickerOf, BENCH, loadBackfill } from './perf-data.js';
+import { stockEvents, earliestOf, backfillHistory } from './backfill.js';
 import { dividendsOf } from './dividend.js';
 import { dividendHtml } from './dividend-view.js';
 import { sectorOf } from './sector.js';
@@ -611,6 +612,45 @@ export default {
             }
             showToast(`${stocks}종목 · 매매 기록 ${count}건을 담았어요`);
             closePaste();
+            if (isOnline()) fillHistory(true);   // 자산 추이도 그 거래 내역으로 과거를 채워요
+        }
+
+        /** 자산 추이 과거 채우기 상태 { status: 'loading' | 'ok' | 'error', note } */
+        let fill = {};
+
+        /**
+         * 거래 내역으로 자산 추이 과거 채우기 (첫 실제 기록보다 앞선 날만, 추정 기록으로)
+         * @param {boolean} auto - 거래 내역을 담은 뒤 저절로 (채울 날이 없으면 조용히)
+         */
+        async function fillHistory(auto = false) {
+            if (fill.status === 'loading') return;
+            const stocks = stockEvents(store.getTrades(), store.getHoldings());
+            const assets = store.getAssets();
+            const from = earliestOf(stocks, assets);
+            const firstReal = store.getHistory().find(x => !x.est)?.d ?? today();
+            if (!from || from >= firstReal) {
+                if (!auto) { fill = { status: 'ok', note: `실제 기록(${firstReal})보다 앞선 매매 기록이 없어서 채울 날이 없어요.` }; draw(); }
+                return;
+            }
+            fill = { status: 'loading', note: '' };
+            draw();
+            try {
+                const { perf, fxRows } = await loadBackfill([...stocks.values()], from);
+                const res = backfillHistory({ stocks, assets, perf, fxRows, quotes: store.getQuotes(), fxNow: getFx(), today: today(), before: firstReal });
+                const n = store.setEstHistory(res.entries);
+                const notes = [n ? `${res.entries[0]?.d ?? from}부터 ${n}일을 추정해서 채웠어요.` : '채울 날이 없었어요.'];
+                if (res.cut) notes.push('5년보다 앞선 매매 기록은 5년 전 날부터 채웠어요.');
+                if (res.noPrice.length) notes.push(`시세를 못 찾아서 뺀 종목: ${res.noPrice.join(', ')}.`);
+                fill = { status: 'ok', note: notes.join(' ') };
+                if (n) {
+                    showToast(`자산 추이에 과거 ${n}일을 채웠어요`);
+                    if (ui.histRange !== 'all') { ui.histRange = 'all'; remember(); }
+                }
+            } catch (err) {
+                console.warn('[포트폴리오] 과거 채우기:', err);
+                fill = { status: 'error', note: `과거 시세를 받지 못했어요 (${err?.message ?? err}). 잠시 뒤 다시 눌러 주세요.` };
+            }
+            draw();
         }
 
         /** 담은 뒤: 붙인 글자는 지워요 (계좌 내용이 이 화면에 남지 않게) */
@@ -915,7 +955,8 @@ export default {
                 }));
             }
             morph(slot('history'), historyHtml(inRange(history, ui.histRange), {
-                mode: ui.histMode, range: ui.histRange, total: history.length,
+                mode: ui.histMode, range: ui.histRange, total: history.length, fill,
+                canFill: store.getTrades().some(x => x.side === 'buy' || x.side === 'sell'), estCount: history.filter(x => x.est).length,
                 whatIf: holdings.length ? wi : [], bench, fxMissing,
                 perfStatus: holdings.length ? (c?.status ?? 'loading') : 'none',
             }));
@@ -1864,6 +1905,13 @@ export default {
             const hr = t('[data-hist-range]');
             if (hr) { ui.histRange = hr.dataset.histRange; remember(); return draw(); }
             if (t('[data-perf-retry]')) return loadPerf(perfTickers(), draw, true);
+            if (t('[data-hist-fill]')) return fillHistory();
+            if (t('[data-hist-clear-est]')) {
+                const n = store.clearEstHistory();
+                fill = {};
+                showToast(`추정 기록 ${n}일을 지웠어요`);
+                return draw();
+            }
             const ly = t('[data-log-year]');
             if (ly) { ui.logYear = ly.dataset.logYear; remember(); return draw(); }
             if (t('[data-backup-save]')) {
