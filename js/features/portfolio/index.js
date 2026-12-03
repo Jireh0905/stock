@@ -354,6 +354,8 @@ export default {
             if (!(p.qty > 0) || !(avg > 0)) r.warns.push('수량·평단을 다 읽지 못했어요. 직접 넣어 주세요.');
             else if (!p.ok && !p.direct) r.warns.push('손익 %로 맞춰 보지 못했어요. 평단을 확인해 주세요.');
             if (p.price) r.tips.push('"현재가" 화면으로 읽었어요 (평가금액 = 현재가 × 수량).');
+            if (p.qtyFixed) r.tips.push(`수량에 소수점이 빠져 있어서 지금 시세로 맞췄어요 (${p.qtyFixed.toLocaleString('ko-KR')} → ${textOf(p.qty)}주). 증권사 화면과 같은지 확인해 주세요.`);
+            else if (p.qtyOdd) r.warns.push('수량에 소수점이 빠진 것 같아요 (평단이 너무 작아요). 증권사 화면의 수량을 보고 직접 고쳐 주세요.');
             if (stock?.kind === 'kr' && p.qty > 0 && !Number.isInteger(p.qty)) r.warns.push('국내 주식 수량은 정수예요. 수량을 확인해 주세요.');
             const dup = stock && paste.rows.some(o => o !== r && o.stock && sameStock(o.stock, stock) && paste.rows.indexOf(o) < paste.rows.indexOf(r));
             if (dup) r.warns.push('위에 같은 종목이 있어요. 하나만 담아요.');
@@ -391,9 +393,45 @@ export default {
             const notes = [];
             if (res.rows.length) notes.push(`${res.rows.length}종목을 찾았어요. 수량·평단을 확인하고 담으세요.`);
             if (res.note) notes.push(res.note);
-            if (res.skipped) notes.push('"내 기타 투자"(펀드·CMA 등)는 수량이 없어 건너뛰었어요.');
+            if (res.skipped && !res.noQty) notes.push('"내 기타 투자"(펀드·CMA 등)는 수량이 없어 건너뛰었어요.');
             if (!lists.kr || !lists.us) notes.push('종목 목록을 다 받지 못해서 이름을 못 맞춘 종목이 있을 수 있어요.');
             Object.assign(paste, { note: notes.join(' '), warn: !res.rows.length });
+            draw();
+            fixOddQty();
+        }
+
+        /**
+         * 소수점이 빠진 수량 고치기 ("237.796392주" → "237796392주", 아이폰 글자 인식)
+         * 평가금액 ÷ 지금 시세 = 대략 수량 → 10의 몇 제곱만큼 큰지 보고 나눠요 (5% 안쪽으로 맞을 때만).
+         * 시세를 못 받으면 줄에 경고만 남아요 (paste-import.js의 qtyOdd).
+         */
+        async function fixOddQty() {
+            const odd = paste.rows.filter(r => r.parsed.qtyOdd && r.stock?.kind === 'us' && r.parsed.value > 0);
+            if (!odd.length || !isOnline()) return;
+            let quotes;
+            try {
+                quotes = await loadUsQuotes(odd.map(r => r.stock));
+            } catch (err) {
+                return console.warn('[포트폴리오] 수량 확인용 시세:', err);
+            }
+            let fixed = 0;
+            for (const r of odd) {
+                const price = quotes.get(r.stock.code)?.price;
+                if (!(price > 0) || !paste.rows.includes(r)) continue;
+                const p = r.parsed;
+                const unit = p.cur === 'krw' ? price * getFx() : price;   // 원화 화면이면 시세도 원화로
+                const guess = p.value / unit;
+                const k = Math.round(Math.log10(p.qty / guess));
+                const qty = p.qty / 10 ** k;
+                if (k < 1 || Math.abs(qty - guess) > guess * 0.05) continue;
+                r.parsed = { ...p, qty, avg: p.cost / qty, qtyOdd: false, qtyFixed: p.qty };
+                setPasteStock(r, r.stock);
+                fixed++;
+            }
+            if (!fixed) return;
+            // 줄 칸을 새로 만들어요 (이미 그린 칸은 morph가 글자를 못 바꿔서)
+            view.querySelector('.pf-paste-rows')?.remove();
+            slot('paste').__html = '';
             draw();
         }
 

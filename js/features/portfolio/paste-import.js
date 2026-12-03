@@ -65,8 +65,17 @@ function tokenize(text, trade = false) {
             return { t: 'money', v: num(m[3] ?? m[4]), sign: signOf(m[1]), cur: usd ? 'usd' : 'krw' };
         });
         take(RE.qty, m => ({ t: 'qty', v: num(m[1]) }));
+        // 단위가 빠진 금액: 같은 줄에 %가 있으면 쉼표 숫자도 금액으로 ("11,888,900원 -1,547,600 (11.52%)" — 갤럭시 렌즈)
+        // 통화는 같은 줄의 다른 금액을 따라요 (없으면 묶음의 첫 금액을 따라 parseHoldings에서 채워요)
+        if (found.some(f => f.t === 'pct')) {
+            const cur = found.find(f => f.t === 'money')?.cur ?? null;
+            take(new RegExp(String.raw`(${SIGN})?\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?)`, 'g'), m => ({ t: 'money', v: num(m[2]), sign: signOf(m[1]), cur }));
+        }
         // 남은 글자: 이름 또는 "1주"·"평균" 같은 꼬리표
-        const rest = line.replace(/\s+/g, ' ').trim().replace(/^[^\p{L}\p{N}]+/u, '');
+        // 이름 끝의 증권사는 떼요 ("TIGER 미국S&P500 삼성증권" — 토스 "내 기타 투자", 갤럭시 렌즈는 한 줄로 읽어요)
+        let rest = line.replace(/\s+/g, ' ').trim().replace(/^[^\p{L}\p{N}]+/u, '');
+        const noBroker = rest.replace(/\s+\S*증권$/, '');
+        if (noBroker.length >= 2) rest = noBroker;
         if (rest) {
             const key = normalize(rest);
             if (OTHER.test(key)) found.push({ at: 0, t: 'other' });
@@ -156,118 +165,130 @@ const pctOk = (pnl, cost, pct) => cost > 0 && Math.abs(Math.abs(pnl) / cost * 10
  */
 function solveCost(g, qty) {
     const costTok = g.vals.find(v => v.cost);
-    if (costTok) return { cost: costTok.v, cur: costTok.cur, ok: true, price: false };
+    if (costTok) return { cost: costTok.v, cur: costTok.cur, ok: true, price: false, value: null };
     const [a, b] = g.vals.filter(v => !v.per);
     if (!a) return null;
-    if (!b) return { cost: null, cur: a.cur, ok: false, price: false };   // 손익이 없으면 매입금액을 알 수 없어요
+    if (!b) return { cost: null, cur: a.cur, ok: false, price: false, value: null };   // 손익이 없으면 매입금액을 알 수 없어요
     const tries = [];
     for (const mul of qty > 1 ? [1, qty] : [1]) {
         const given = b.sign || g.pct?.sign || 0;
         for (const sign of given ? [given] : [1, -1]) {
             const value = a.v * mul;
-            tries.push({ cost: value - sign * b.v, mul, sign });
+            tries.push({ cost: value - sign * b.v, mul, sign, value });
         }
     }
     const pct = g.pct?.v;
     const good = pct != null ? tries.find(x => pctOk(b.v, x.cost, pct)) : null;
     const pick = good ?? tries[0];
-    return { cost: pick.cost, cur: a.cur, ok: !!good, price: pick.mul > 1 };
+    return { cost: pick.cost, cur: a.cur, ok: !!good, price: pick.mul > 1, value: pick.value };
 }
 
 /**
  * 보유 화면 글자 읽기
- * @returns {{ rows: Array<{ raw, stock, qty, avg, cur, ok, price, direct }>, skipped: number, note: string }}
+ * @returns {{ rows: Array<{ raw, stock, qty, avg, cur, ok, price, direct, value, cost }>, skipped: number, noQty?: boolean, note: string }}
  *   cur: 평단 통화 ('krw' | 'usd') · ok: 손익 %로 검산됨 · price: "현재가" 화면이라 평가금액 = 현재가 × 수량으로 풂
- *   direct: 화면에 평단이 그대로 있었음
+ *   direct: 화면에 평단이 그대로 있었음 · value·cost: 평가금액·매입금액 (평단 통화, 소수점 빠진 수량 고치기에 써요)
+ *   noQty: 수량이 없는 화면("내 기타 투자")이라 담을 게 없음
  */
 export function parseHoldings(text, lists, aliases = {}) {
     const toks = tokenize(text);
-    // 1) 기준점(종목 이름) 찾기: 목록에 있는 이름, 또는 목록에 없어도 바로 다음이 "N주"인 글자
-    //    (종목 아이콘 글자 "SAMSUNG"·"나스닥"·"러셀"도 여기 걸려요 → 3)에서 걸러요)
-    let anchors = [];
+    const anyPct = toks.some(t => t.t === 'pct');
+    /**
+     * 줄 서기 짝짓기 — 글자 인식마다 순서가 달라도 한 규칙으로 읽어요
+     *   한 종목씩(PC 캡처 도구·갤럭시 렌즈): 이름 → (N주) → 평가금액 → (아이콘 글자) → (N주) → 손익(%)
+     *   열 따로(아이폰 글자 인식): 아이콘 글자들 → 이름·N주 쌍들 → 평가금액·손익 쌍들 (국내·해외 구역마다 반복)
+     * · 이름: 목록에 있는 이름, 또는 목록에 없어도 바로 다음이 "N주"인 글자 (아이콘 글자 "SAMSUNG"·"나스닥"도 여기 걸려요)
+     * · 이름 바로 다음 N주는 그 이름의 수량. 떨어진 N주는 수량이 아직 없는 가장 뒤 이름에.
+     * · 금액 묶음(평가금액·손익·%)은 금액이 아직 없는 이름 중 수량이 있는 가장 앞 이름에 (열 따로),
+     *   수량 있는 이름이 없으면 가장 뒤 이름에 (한 종목씩 — 수량이 금액보다 뒤에 오는 PC 모양)
+     * · 그 뒤, 한 종목이 둘로 나뉜 것(금액만 / 수량만)을 합치고, 아무것도 못 받은 이름(아이콘 글자)은 버려요
+     */
+    /** 이름의 힘: 목록에 있는 이름 > 없는 이름, 같으면 긴 이름 (아이콘 글자는 짧아요) */
+    const strength = (a) => (a.stock ? 100 : 0) + normalize(a.raw).length;
+    let rows = [];
     let skip = false;
     let skipped = 0;
-    toks.forEach((tk, i) => {
-        if (tk.t === 'other') { skip = true; return; }
-        if (tk.t === 'resume') { skip = false; return; }
-        tk.skip = skip;
-        if (tk.t !== 'name' || skip) return;
-        const stock = matchName(tk.v, lists, aliases);
-        if (stock || toks[i + 1]?.t === 'qty') anchors.push({ i, raw: tk.v, stock });
-    });
-    toks.forEach(tk => { if (tk.skip && tk.t === 'name') skipped++; });
-    if (!anchors.length) return { rows: [], skipped, note: '종목 이름을 찾지 못했어요. 보유 종목 화면의 글자를 붙여 넣었는지 확인해 주세요.' };
-
-    // 2) 기준점마다 다음 기준점 전까지의 수량·금액 묶음
-    const groupsOf = (list) => {
-        const groups = [];
-        let cur = null;
-        for (const tk of list) {
-            if (tk.t === 'money') {
-                if (!cur || cur.done) { cur = { vals: [], pct: null }; groups.push(cur); }
-                cur.vals.push(tk);
-                if (cur.vals.filter(v => !v.per && !v.cost).length >= 2 && !list.some(x => x.t === 'pct')) cur.done = true;
-            } else if (tk.t === 'pct' && cur && !cur.pct) { cur.pct = tk; cur.done = true; }
-        }
-        return groups;
-    };
-    const segOf = (from, to) => {
-        const part = toks.slice(from + 1, to).filter(x => !x.skip);
-        const groups = groupsOf(part);
-        const qtys = part.filter(x => x.t === 'qty');
-        // 다 갖춤 = 수량 + (평가금액·손익 두 금액, 또는 평단·매입금액)
-        const full = qtys.length >= 1 && groups.some(g => g.vals.some(v => v.per || v.cost) || g.vals.length >= 2);
-        return { qtys, groups, full, empty: !qtys.length && !groups.length };
-    };
-    const segsOf = (list) => list.map((a, k) => segOf(a.i, list[k + 1]?.i ?? toks.length));
-
-    // 3) 아이콘 글자 거르기. 캡처 도구는 아이콘 속 글자를 따로 읽어서 한 종목이 둘로 나뉘어요.
-    //    예: "삼성전자 / 11,888,900원 / SAMSUNG / 61주 / -1,547,600원" → 삼성전자(금액만) + SAMSUNG(수량·손익)
-    //    · 이웃한 두 기준점이 둘 다 덜 갖췄는데 합치면 다 갖추면 → 약한 쪽(목록에 없음, 이름이 짧음)을 빼요
-    //    · 뒤에 아무것도 없는 기준점("나스닥" 다음 바로 "KODEX 미국나스닥100")은, 빼도 나머지가 다 갖추면 빼요
-    //      (열이 나뉜 글자는 이름 다음에 숫자가 없는 게 정상이라, 그때는 그대로 둬요)
-    const strength = (a) => (a.stock ? 100 : 0) + normalize(a.raw).length;
-    for (let again = true; again;) {
-        again = false;
-        const segs = segsOf(anchors);
-        for (let k = 0; k + 1 < anchors.length; k++) {
-            if (segs[k].full || segs[k + 1].full) continue;
-            if (!segOf(anchors[k].i, anchors[k + 2]?.i ?? toks.length).full) continue;
-            const drop = strength(anchors[k]) >= strength(anchors[k + 1]) ? k + 1 : k;
-            anchors = anchors.filter((_, j) => j !== drop);
-            again = true;
-            break;
+    let g = null;   // 지금 채우는 금액 묶음
+    for (let i = 0; i < toks.length; i++) {
+        const tk = toks[i];
+        if (tk.t === 'other') { skip = true; g = null; continue; }
+        if (tk.t === 'resume') { skip = false; g = null; continue; }
+        if (skip) { if (tk.t === 'name') skipped++; continue; }
+        if (tk.t === 'name') {
+            const stock = matchName(tk.v, lists, aliases);
+            const next = toks[i + 1];
+            if (!stock && next?.t !== 'qty') continue;
+            const row = { raw: tk.v, stock, qty: null, group: null };
+            // 바로 앞 종목의 금액 묶음이 아직 열려 있고(평가금액만 읽음) 수량이 없으면, 이 이름은 그 종목의 아이콘 글자예요
+            // ("삼성전자 / 11,888,900원 / SAMSUNG / 61주 / -1,547,600원" — PC 캡처 도구). 수량만 앞 종목에 주고 버려요.
+            const last = rows.at(-1);
+            if (last?.group && !last.group.closed && last.qty == null && strength(last) >= strength(row)) {
+                if (next?.t === 'qty') { last.qty = next.v; i++; }
+                continue;
+            }
+            rows.push(row);
+            if (next?.t === 'qty') { row.qty = next.v; i++; }
+        } else if (tk.t === 'qty') {
+            const r = [...rows].reverse().find(x => x.qty == null);
+            if (r) r.qty = tk.v;
+        } else if (tk.t === 'money') {
+            // 묶음은 %에서 끝나요. %가 없는 글자면 두 금액에서, %가 빠진 줄이면 세 번째 금액이 오면 새 묶음
+            if (g && (g.closed || g.vals.length >= 2)) g = null;
+            if (!g) {
+                g = { vals: [], pct: null, closed: false };
+                const wait = rows.filter(x => !x.group);
+                const target = wait.find(x => x.qty != null) ?? wait.at(-1);
+                if (target) target.group = g;
+            }
+            g.vals.push(tk);
+            if (!anyPct && g.vals.length >= 2) g.closed = true;
+        } else if (tk.t === 'pct') {
+            if (g && !g.pct) { g.pct = tk; g.closed = true; }
         }
     }
-    {
-        const segs = segsOf(anchors);
-        const kept = anchors.filter((_, k) => !segs[k].empty);
-        if (kept.length && kept.length < anchors.length && segsOf(kept).every(x => x.full)) anchors = kept;
+    // 한 종목이 둘로 나뉜 것 합치기: 이웃한 두 이름이 하나는 금액만, 하나는 수량만 → 강한 쪽(목록에 있음, 긴 이름)에 모아요
+    const half = (x, y) => x.group && x.qty == null && y.qty != null && !y.group;
+    for (let k = 0; k + 1 < rows.length; k++) {
+        const a = rows[k];
+        const b = rows[k + 1];
+        if (!half(a, b) && !half(b, a)) continue;
+        const [keep, drop] = strength(a) >= strength(b) ? [a, b] : [b, a];
+        keep.qty ??= drop.qty;
+        keep.group ??= drop.group;
+        rows.splice(rows.indexOf(drop), 1);
+        k--;
     }
-    const segs = segsOf(anchors);
-    // 4) 열이 나뉜 글자(이름들 다음에 숫자들): 개수가 맞으면 순서대로 짝지어요
-    const after = toks.slice(anchors[0].i + 1).filter(x => !x.skip);
-    const allQty = after.filter(x => x.t === 'qty');
-    const allGroups = groupsOf(after);
-    const n = anchors.length;
-    const rowMode = segs.every(s => s.qtys.length >= 1 && s.groups.length >= 1);
-    const rows = anchors.map((a, k) => {
-        let qty = segs[k].qtys[0]?.v ?? null;
-        let g = segs[k].groups[0] ?? null;
-        if (!rowMode) {
-            if (allQty.length === n) qty = allQty[k].v;
-            if (allGroups.length === n) g = allGroups[k];
-        }
-        const row = { raw: a.raw, stock: a.stock, qty, avg: null, cur: null, ok: false, price: false, direct: false };
-        if (!g) return row;
-        const per = g.vals.find(v => v.per);
+    rows = rows.filter(r => r.qty != null || r.group);
+    // 수량이 하나도 없는 글자 = 토스 "내 기타 투자"(펀드·CMA)처럼 수량이 없는 화면
+    if (!rows.length || !rows.some(r => r.qty != null)) {
+        const noQty = rows.length > 0 || skipped > 0;
+        return {
+            rows: [], skipped, noQty,
+            note: noQty
+                ? '수량(N주)이 없는 화면이에요. 토스 "내 기타 투자"(펀드·CMA 등)는 수량이 없어 담을 수 없어요. "내 주식" 화면을 캡처해 주세요.'
+                : '종목 이름을 찾지 못했어요. 보유 종목 화면의 글자를 붙여 넣었는지 확인해 주세요.',
+        };
+    }
+    rows = rows.map((r) => {
+        const { qty } = r;
+        const grp = r.group;
+        const row = { raw: r.raw, stock: r.stock, qty, avg: null, cur: null, ok: false, price: false, direct: false, value: null, cost: null };
+        if (!grp) return row;
+        // 단위가 빠진 금액은 묶음의 다른 금액 통화를 따라요
+        const cur0 = grp.vals.find(v => v.cur)?.cur ?? 'krw';
+        grp.vals.forEach(v => { v.cur ??= cur0; });
+        const per = grp.vals.find(v => v.per);
         if (per) return { ...row, avg: per.v, cur: per.cur, ok: true, direct: true };
-        if (!(qty > 0)) return { ...row, cur: g.vals[0]?.cur ?? null };
-        const c = solveCost(g, qty);
-        if (!c || !(c.cost > 0)) return { ...row, cur: c?.cur ?? null };
-        return { ...row, avg: c.cost / qty, cur: c.cur, ok: c.ok, price: c.price };
+        if (!(qty > 0)) return { ...row, cur: cur0 };
+        const c = solveCost(grp, qty);
+        if (!c || !(c.cost > 0)) return { ...row, cur: c?.cur ?? cur0 };
+        const avg = c.cost / qty;
+        // 소수점이 빠진 수량 ("237.796392주" → "237796392주", 아이폰 글자 인식): 미국 종목 평단이 말이 안 되게 작음
+        //   → index.js가 지금 시세로 자리를 맞춰 고쳐요 (못 받으면 경고만)
+        const qtyOdd = r.stock?.kind === 'us' && Number.isInteger(qty) && qty >= 1000 && avg < (c.cur === 'usd' ? 0.05 : 50);
+        return { ...row, avg, cur: c.cur, ok: c.ok, price: c.price, value: c.value, cost: c.cost, qtyOdd };
     });
-    // 5) 같은 종목이 두 번(캡처 두 장이 겹침) → 검산된 쪽 하나만
+    // 같은 종목이 두 번(캡처 두 장이 겹침) → 검산된 쪽 하나만
     const out = [];
     for (const r of rows) {
         const same = r.stock && out.find(o => o.stock && o.stock.kind === r.stock.kind && o.stock.code === r.stock.code);
