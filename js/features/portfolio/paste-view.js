@@ -8,7 +8,7 @@
  */
 import { escapeHtml } from '../../core/stock-search.js';
 import { parseNumber, wonPrecise, won } from '../../core/format.js';
-import { kindTag } from './view.js';
+import { kindTag, usdFieldHtml } from './view.js';
 import { VALUE_KINDS } from './assets.js';
 
 const qtyText = (n) => n.toLocaleString('ko-KR', { maximumFractionDigits: 6 });
@@ -22,18 +22,20 @@ const GUIDE = `
     </ol>
     <p class="hint"><b>보유 화면</b>: 토스 "내 투자"처럼 이름 · 수량(N주) · 평가금액 · 손익(%)이 보이는 화면. 미국 종목은 <b>달러로 보기</b> 화면이 정확해요.<br>
         <b>거래 내역</b>: 날짜 · 매수/매도 · 수량 · 금액이 보이는 화면이면 건마다 읽어서 수량·평단을 계산하고 실제 날짜로 매매 기록에 남겨요.<br>
+        <b>내 기타 투자</b>: 토스 "내 기타 투자"처럼 수량 없이 이름 · 평가금액 · 손익(%)인 펀드·CMA는 <b>주식 외 자산</b>으로 담겨요 (원금 = 평가금액 − 손익).<br>
         여러 장이면 이어서 붙여 넣어도 돼요 (겹친 종목·건은 하나만). 붙인 글자는 이 기기 밖으로 보내지 않아요.</p>`;
 
 /**
  * @param {{ open, text, rows, note, target, mode, date }} paste - index.js의 상태 (mode: 'hold' 보유 화면 | 'trade' 거래 내역)
- * @param {{ checkedCount: number, today: string }} opt
+ * @param {{ checkedCount: number, today: string, fx: number, krw: boolean }} opt
+ *   fx: 기준 환율 · krw: 미국 평단을 원화로 넣는 중 ([$ ⇄ ₩], 담기·고치기 칸처럼 이 창에서 기억)
  */
-export function pasteHtml(paste, { checkedCount, today }) {
+export function pasteHtml(paste, { checkedCount, today, fx = 0, krw = false }) {
     if (!paste.open) {
         return `<button type="button" class="text-btn pf-paste-open" data-paste-open>캡처 글자로 여러 종목 한 번에 담기 ▾</button>`;
     }
     const trade = paste.mode === 'trade';
-    const rows = paste.rows.map(r => (r.kind === 'trade' ? tradeRowHtml(r) : r.kind === 'other' ? otherRowHtml(r) : rowHtml(r))).join('');
+    const rows = paste.rows.map(r => (r.kind === 'trade' ? tradeRowHtml(r) : r.kind === 'other' ? otherRowHtml(r) : rowHtml(r, fx, krw))).join('');
     const hasOther = paste.rows.some(r => r.kind === 'other');
     // 매수일: 보유 화면(종목이 있을 때)은 늘, 거래 내역은 날짜를 못 읽은 건이 있을 때만
     const needDate = paste.rows.length && (trade ? paste.rows.some(r => r.recs?.some(x => !x.date)) : paste.rows.some(r => r.kind !== 'other'));
@@ -70,7 +72,7 @@ export function pasteHtml(paste, { checkedCount, today }) {
         </div>`;
 }
 
-function rowHtml(r) {
+function rowHtml(r, fx, krw) {
     const s = r.stock;
     const us = s ? s.kind === 'us' : r.parsed?.cur === 'usd';   // 못 찾은 종목은 캡처 금액의 통화로
     const off = !s || r.act === 'same';
@@ -112,10 +114,14 @@ function rowHtml(r) {
                     <span class="field-label">수량</span>
                     <span class="input-wrap"><input data-paste-qty="${r.id}" inputmode="decimal" autocomplete="off" placeholder="0" value="${escapeHtml(r.qtyText)}"><span class="unit">주</span></span>
                 </label>
+                ${us ? usdFieldHtml({
+                    attr: `data-paste-avg="${r.id}"`, label: '평단가', usdText: r.avgText, krwText: r.avgTextKrw, krw, curKey: 'paste',
+                    rate: fx, rateName: '기준 환율', placeholder: '0',
+                }) : `
                 <label class="field">
                     <span class="field-label">평단가</span>
-                    <span class="input-wrap${us ? ' prefix' : ''}">${us ? '<span class="prefix-unit">$</span>' : ''}<input data-paste-avg="${r.id}" inputmode="decimal" autocomplete="off" placeholder="0" value="${escapeHtml(r.avgText)}">${us ? '' : '<span class="unit">원</span>'}</span>
-                </label>
+                    <span class="input-wrap"><input data-paste-avg="${r.id}" inputmode="decimal" autocomplete="off" placeholder="0" value="${escapeHtml(r.avgText)}"><span class="unit">원</span></span>
+                </label>`}
             </div>
             ${us && avgVal > 0 && r.krwAvg ? `<p class="hint">원화 평단 ${wonPrecise(Math.round(r.krwAvg))}원 ÷ 기준 환율</p>` : ''}
             ${status}

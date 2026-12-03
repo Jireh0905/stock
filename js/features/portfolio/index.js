@@ -296,6 +296,16 @@ export default {
          * @param {'add' | 'edit' | 'buy' | 'sell'} kind
          */
         function curOf(kind) {
+            // 캡처 글자로 담기 미리 보기 줄의 미국 평단 (매수 환율은 비워 두니 기준 환율로 바꿔요)
+            if (kind?.startsWith('paste:')) {
+                const id = kind.slice(6);
+                return {
+                    get: () => pasteRow(id) ?? {},
+                    set: (k, v) => { const r = pasteRow(id); if (r) r[k] = v; },
+                    name: 'avgText', fx: 'buyFx', key: 'paste',
+                    sel: `[data-paste-row="${id}"]`,
+                };
+            }
             if (kind === 'add' || kind === 'edit') {
                 return {
                     get: () => (kind === 'add' ? addValues : editValues),
@@ -312,7 +322,8 @@ export default {
             };
         }
         /** 칸이 속한 묶음 (담기·고치기 칸 = add/edit, 펼친 칸의 기록 = buy/sell) */
-        const kindOf = (el) => el.closest('[data-form]')?.dataset.form ?? el.closest('[data-trade-form]')?.dataset.tradeForm;
+        const kindOf = (el) => el.closest('[data-form]')?.dataset.form ?? el.closest('[data-trade-form]')?.dataset.tradeForm
+            ?? (el.closest('[data-paste-row]') ? `paste:${el.closest('[data-paste-row]').dataset.pasteRow}` : undefined);
         /** 바꿀 환율: 그 줄의 매수·매도 환율, 비어 있으면 기준 환율 */
         const rateOf = (c) => parseNumber(c.get()[c.fx]) || getFx();
 
@@ -364,6 +375,7 @@ export default {
             }
             const digits = stock?.kind === 'kr' ? 100 : 10000;
             r.avgText = avg > 0 ? textOf(Math.round(avg * digits) / digits) : '';
+            r.avgTextKrw = undefined;   // [$ ⇄ ₩] 원화 칸은 달러에서 다시
             r.qtyText = p.qty > 0 ? p.qty.toLocaleString('ko-KR', { maximumFractionDigits: 8 }) : '';   // 토스 소수 수량은 소수 여섯째 자리까지
             if (!(p.qty > 0) || !(avg > 0)) r.warns.push('수량·평단을 다 읽지 못했어요. 직접 넣어 주세요.');
             else if (!p.ok && !p.direct) r.warns.push('손익 %로 맞춰 보지 못했어요. 평단을 확인해 주세요.');
@@ -748,7 +760,7 @@ export default {
             const addCard = view.querySelector('.pf-add');
             addCard.hidden = !(addOpen || picked || paste.open || !any);
             addCard.querySelector('[data-add-close]').hidden = !any;
-            morph(slot('paste'), pasteHtml(paste, { checkedCount: paste.rows.filter(r => r.checked && (r.stock || r.kind === 'other')).length, today: today() }));
+            morph(slot('paste'), pasteHtml(paste, { checkedCount: paste.rows.filter(r => r.checked && (r.stock || r.kind === 'other')).length, today: today(), fx: getFx(), krw: ui.cur.paste === 'krw' }));
             drawForm();
             const fx = getFx();
             const av = evaluateAssets(assets, store.getQuotes(), fx, today());
@@ -1479,7 +1491,7 @@ export default {
                 if (real) real.value = text;
                 if (kind === 'add') addError = '';
                 else if (kind === 'edit') editError = '';
-                else tradeError = '';
+                else if (!kind?.startsWith('paste:')) tradeError = '';
                 return draw();   // 아래 "= $…" 글자와 미리 보기
             }
             // 주식 외 자산 칸 (숫자는 쉼표, 이름·코드·날짜·고르기는 그대로)
@@ -1517,7 +1529,9 @@ export default {
                 formatInput(t);
                 const r = pasteRow(t.dataset.pasteQty ?? t.dataset.pasteAvg);
                 if (!r) return;
-                if (t.dataset.pasteQty) r.qtyText = t.value; else r.avgText = t.value;
+                if (t.dataset.pasteQty) return void (r.qtyText = t.value);
+                r.avgText = t.value;
+                if (t.classList.contains('pf-usd')) { r.avgTextKrw = undefined; draw(); }   // 미국: 칸 아래 "≈ 원" 글자
                 return;
             }
             if (t.matches('[data-trade]')) {
@@ -1739,6 +1753,18 @@ export default {
                 return requestAnimationFrame(() => view.querySelector('[data-paste-text]')?.focus());
             }
             if (t('[data-paste-close]')) { paste.open = false; paste.target = null; return draw(); }
+            // 주식 외 자산 카드의 [캡처 글자로 담기]: 같은 붙여넣기 칸(종목 담기 카드)을 열고 그 자리로
+            if (t('[data-asset-paste]')) {
+                if (assetOpen) { freshAssetForm(); assetOpen = null; }
+                addOpen = true;
+                paste.open = true;
+                picked = null;
+                draw();
+                return requestAnimationFrame(() => {
+                    view.querySelector('.pf-add')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+                    view.querySelector('[data-paste-text]')?.focus({ preventScroll: true });
+                });
+            }
             if (t('[data-paste-clear]')) {
                 Object.assign(paste, { text: '', rows: [], note: '', warn: false, target: null, mode: 'hold' });
                 const box = view.querySelector('[data-paste-text]');
@@ -1915,16 +1941,34 @@ export default {
             if (krOpen || usDue) load({ kr: krOpen, us: usDue });
         }, AUTO_REFRESH_MS);
 
+        /**
+         * 담은 게 없을 때(처음·기기 데이터 삭제 뒤)는 맨 위(안내·종목 담기)를 보여줘요.
+         * 아이폰 사파리에서 들어오자마자 맨 아래 백업 카드로 내려가 있다는 말이 있어서, 늦게 오는 자료로 다시 그린 뒤에도 한 번 더 올려요.
+         * 사용자가 화면을 만지거나 스크롤한 뒤에는 건드리지 않아요.
+         */
+        let touched = false;
+        const markTouched = () => { touched = true; };
+        ['touchstart', 'wheel', 'keydown', 'mousedown'].forEach(n => window.addEventListener(n, markTouched, { once: true, passive: true }));
+        const topIfEmpty = () => {
+            if (touched || !view.isConnected || ctx.received?.payload?.stock) return;
+            if (store.getHoldings().length || store.getAssets().length) return;
+            if (window.scrollY > 0) window.scrollTo(0, 0);
+        };
+        requestAnimationFrame(topIfEmpty);
+        setTimeout(topIfEmpty, 600);
+        setTimeout(() => { topIfEmpty(); ['touchstart', 'wheel', 'keydown', 'mousedown'].forEach(n => window.removeEventListener(n, markTouched)); }, 2000);
+
         // 국내 ETF 분류 번호 (과세 ETF 자동 분류용). 목록은 검색과 함께 쓰는 거라 한 번만 받아요
         if (!etfTabs) {
             loadStockList('kr').then(list => {
                 etfTabs = new Map(list.items.filter(x => x.market === 'E').map(x => [x.code, x.etfTab]));
                 draw();
+                topIfEmpty();
             }).catch(() => {});
         }
 
         // 오래 보관(persist) 상태는 확인만 해요 (요청은 [담기]·불러오기처럼 사용자가 누를 때)
-        checkPersist().then(draw);
+        checkPersist().then(() => { draw(); topIfEmpty(); });
 
         // 처음: 30초 안에 받은 시세가 있으면 그대로, 아니면 새로 받기
         if (store.getHoldings().some(h => h.kind === 'us') || store.getAssets().some(a => a.type === 'gold' || (a.type === 'value' && a.cur === 'usd'))) autoFx();

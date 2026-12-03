@@ -445,8 +445,15 @@ body.drawer-open .scrim { opacity: 1; visibility: visible; }
 /* ---------- 입력칸 ---------- */
 .grid-2 {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);   /* minmax(0, …): 칸 안 내용(아이폰 날짜 칸)이 넓어도 화면 밖으로 밀지 않게 */
     gap: 12px;
+}
+/* 날짜 칸: 칸 너비에 맞추기. 아이폰 사파리는 날짜 칸에 기본 최소 폭이 있어서 옆 칸·화면 밖으로 넘쳐요 */
+input[type="date"] { min-width: 0; max-width: 100%; }
+.input-wrap input[type="date"] { display: block; padding: 0 8px 0 12px; font-size: 1rem; }
+@supports (-webkit-touch-callout: none) {   /* 아이폰·아이패드 사파리만 */
+    input[type="date"] { -webkit-appearance: none; appearance: none; }
+    input[type="date"]::-webkit-date-and-time-value { text-align: left; }
 }
 .field { display: block; margin-bottom: 14px; }
 .field-label {
@@ -1829,7 +1836,7 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
 /* 매수일 환율 찾기 (미국 종목 담기·고치기) */
 .pf-fxhelp { margin: 0 0 14px; }
 .pf-fxhelp.is-split { padding: 10px 12px 12px; border: 1px solid var(--border); border-radius: 12px; }
-.pf-fxhelp-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
+.pf-fxhelp-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
 .pf-fxhelp-row .field { margin-bottom: 0; }
 .pf-fxhelp input[type="date"] { padding-right: 10px; font-size: 0.9375rem; }
 .pf-fxhelp .ghost-btn.pf-fxhelp-btn { height: 46px; margin: 0; padding: 0 14px; white-space: nowrap; }
@@ -1883,6 +1890,10 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
 .pf-paste-fields { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); }
 .pf-paste-fields .input-wrap input { height: 42px; padding-right: 30px; padding-left: 12px; font-size: 0.9375rem; min-width: 0; }
 .pf-paste-fields .input-wrap.prefix input { padding-left: 26px; }
+/* 미리 보기 줄은 칸이 좁아서 글자를 조금 작게, 달러 칸은 오른쪽 단위 자리를 비워요 (앞자리가 가려지지 않게) */
+.pf-paste-fields .input-wrap input { padding-right: 30px; font-size: 1rem; }
+.pf-paste-fields .input-wrap.pf-cur input { padding-left: 42px; }
+.pf-paste-fields .input-wrap.pf-cur .pf-usd { padding-right: 10px; }
 .pf-paste-fields .input-wrap .unit { right: 10px; }
 .pf-paste-fields .input-wrap .prefix-unit { left: 12px; }
 .pf-paste-row .hint { margin: 6px 0 0; line-height: 1.5; }
@@ -2060,7 +2071,7 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
 .pf-add[hidden] { display: none; }
 @container (min-width: 760px) {
     .pf-page { max-width: 920px; }
-    .pf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; align-items: start; }
+    .pf-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 20px; align-items: start; }
     .pf-col { display: block; min-width: 0; }
 }
 
@@ -2431,3 +2442,4 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
 .pf-af-preview small { margin-left: 4px; color: var(--text-3); }
 .pf-af-preview .pf-af-total { font-weight: 700; font-size: 0.9375rem; color: var(--primary); }
 .pf-asset-link { display: block; margin-top: 12px; text-align: left; }
+.pf-asset-paste { display: block; margin: 2px 0 4px; text-align: left; }

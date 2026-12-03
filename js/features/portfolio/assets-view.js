@@ -81,6 +81,7 @@ export function assetsHtml(av, { openId, form, total, newOpen }) {
                 ${foldTitle('assets', `주식 외 자산 <span class="card-title-note">${rows.length}개</span>`)}
                 <button type="button" class="mini-btn pf-add-open" data-asset-new aria-expanded="${newOpen}">${newOpen ? '담기 닫기' : '+ 담기'}</button>
             </div>
+            <button type="button" class="text-btn pf-paste-open pf-asset-paste" data-asset-paste>캡처 글자로 여러 개 한 번에 담기 (토스 "내 기타 투자") ▸</button>
             ${newOpen ? form : ''}
             ${rows.length ? `
                 <ul class="pf-items">${rows.map(r => itemHtml(r, r.a.id === openId, r.a.id === openId ? form : '', total)).join('')}</ul>
