@@ -214,22 +214,23 @@ function keepHtml(keep, hasData) {
     return '';
 }
 
-export function backupHtml({ holdings, trades, keep = 'unknown' }) {
+export function backupHtml({ holdings, assets = 0, trades, keep = 'unknown' }) {
+    const has = holdings || assets || trades;
     return `
         <section class="card pf-backup">
             ${foldTitle('backup', '백업 · 옮기기')}
-            <p class="pf-sell-lead">보유 종목 ${holdings}개·매매 기록 ${trades}개·설정을 옮길 수 있어요. 휴대폰 ↔ PC처럼 다른 기기·브라우저로 옮길 때 써요.</p>
-            ${keepHtml(keep, holdings || trades)}
+            <p class="pf-sell-lead">보유 종목 ${holdings}개·${assets ? `주식 외 자산 ${assets}개·` : ''}매매 기록 ${trades}개·설정을 옮길 수 있어요. 휴대폰 ↔ PC처럼 다른 기기·브라우저로 옮길 때 써요.</p>
+            ${keepHtml(keep, has)}
             <h3 class="pf-backup-sub">파일로</h3>
             <div class="pf-form-btns pf-backup-btns">
                 <button type="button" class="ghost-btn" data-backup-load>파일 불러오기</button>
-                <button type="button" class="save-btn" data-backup-save ${holdings || trades ? '' : 'disabled'}>백업 파일 저장</button>
+                <button type="button" class="save-btn" data-backup-save ${has ? '' : 'disabled'}>백업 파일 저장</button>
             </div>
             <p class="pf-foot-note">JSON 파일 하나로 내려받아요 (메모장으로 열 수 있어요). 내려받은 파일은 앱이 지울 수 없어서 필요 없으면 직접 지워 주세요.</p>
             <h3 class="pf-backup-sub">복사로 <small>기기에 파일이 남지 않아요</small></h3>
             <div class="pf-form-btns pf-backup-btns">
                 <button type="button" class="ghost-btn" data-backup-paste>백업 붙여넣기</button>
-                <button type="button" class="save-btn" data-backup-copy ${holdings || trades ? '' : 'disabled'}>백업 복사</button>
+                <button type="button" class="save-btn" data-backup-copy ${has ? '' : 'disabled'}>백업 복사</button>
             </div>
             <p class="pf-foot-note">같은 내용을 글자로 복사해요. 카톡 "나와의 채팅"·메모에 붙여 넣어 옮긴 뒤, 다른 기기에서 [백업 붙여넣기]에 붙여 넣으세요.</p>
             <input type="file" accept=".json,application/json" data-backup-file hidden>

@@ -11,8 +11,8 @@
  * 저장 모양 (version이 바뀌면 load에서 옮겨 적어요)
  *   {
  *     version: 1,
- *     portfolios: [{ id, name, holdings: [보유 종목], trades: [매매 기록], history: [날마다 기록] }],   ← 지금은 하나만 써요 (여러 개는 나중에 화면만 추가)
- *     quotes: { 'kr:005930': { price, prev, open, session, tradedAt, delay, time } },   ← 마지막 시세 (오프라인일 때 지난 값)
+ *     portfolios: [{ id, name, holdings: [보유 종목], assets: [주식 외 자산], trades: [매매 기록], history: [날마다 기록] }],   ← 지금은 하나만 써요 (여러 개는 나중에 화면만 추가)
+ *     quotes: { 'kr:005930': { price, prev, open, session, tradedAt, delay, time }, 'gold:XAU', 'coin:BTC' },   ← 마지막 시세 (오프라인일 때 지난 값)
  *     settings: { commKr, commUs, taxKr, usTax, usDeduction, etfTax, realizedUs, realizedYear },   ← 매도 시뮬레이션 설정 (바꾼 것만)
  *     backups: [{ name, at, kind: 'file' | 'copy' }],   ← 이 기기에서 만든 백업 (기기 데이터 삭제 때 지울 파일을 알려주려고. 백업 파일에는 넣지 않아요)
  *   }
@@ -21,7 +21,8 @@
  *               etfTax?(국내 ETF: 과세 ETF인지 사용자가 바꾼 값, 없으면 자동 — features/portfolio/etf-tax.js) }
  *   매매 기록 = { id, date: '2026-12-01', side: 'buy' | 'sell' | 'edit'(고침), kind, code, name, price, qty, fx?(미국 환율),
  *               before?·after?(고침: { avg, qty, buyFx } 바꾸기 전·뒤),
- *   날마다 기록 = { d: '2026-12-01', v: 평가금액, c: 매입금액, kr: 국내 평가금액, us: 미국 평가금액(원), fx: 그날 기준 환율 }
+ *   주식 외 자산 = 펀드·CMA·채권·금·코인·예금·적금 (모양은 features/portfolio/assets.js). 예전 저장에는 없어서 load에서 빈 목록을 붙여요.
+ *   날마다 기록 = { d: '2026-12-01', v: 평가금액, c: 매입금액, kr: 국내 평가금액, us: 미국 평가금액(원), o?: 주식 외 자산(원), fx: 그날 기준 환율 }
  *               (자산 추이 그래프용, 하루 한 줄 — 그날 마지막으로 받은 시세로 덮어써요, features/portfolio/history.js)
  *               realized?(매도: 실현 손익 원 — 국내는 수수료·세금 뺀 뒤, 미국은 수수료만 뺀 세전), fee?, tax?, at }
  */
@@ -34,7 +35,7 @@ const listeners = new Set();
 /** localStorage를 쓸 수 있는지 (사생활 보호 모드·저장 막힘이면 false → 이 창에서만 기억) */
 let persistent = true;
 
-const empty = () => ({ version: VERSION, portfolios: [{ id: 'main', name: '내 포트폴리오', holdings: [], trades: [], history: [] }], quotes: {}, settings: {}, backups: [] });
+const empty = () => ({ version: VERSION, portfolios: [{ id: 'main', name: '내 포트폴리오', holdings: [], assets: [], trades: [], history: [] }], quotes: {}, settings: {}, backups: [] });
 
 function load() {
     try {
@@ -45,7 +46,7 @@ function load() {
         saved.quotes ??= {};
         saved.settings ??= {};
         saved.backups ??= [];
-        saved.portfolios.forEach(p => { p.trades ??= []; p.history ??= []; });
+        saved.portfolios.forEach(p => { p.trades ??= []; p.history ??= []; p.assets ??= []; });
         return saved;
     } catch {
         persistent = false;
@@ -115,6 +116,45 @@ export function removeHolding(id) {
 /** 뺀 종목 되돌리기 (원래 자리로) */
 export function restoreHolding({ item, index }) {
     const list = main().holdings;
+    if (list.some(x => x.id === item.id)) return;
+    list.splice(Math.min(index, list.length), 0, item);
+    persist();
+}
+
+/* ---------- 주식 외 자산 (펀드·CMA·채권·금·코인·예금·적금) ---------- */
+
+/** 지금 포트폴리오의 주식 외 자산 (바꾸지 말고 아래 함수를 쓰세요) */
+export const getAssets = () => main().assets;
+
+/** 담기 @returns 담은 자산 */
+export function addAsset(a) {
+    const item = { ...a, id: `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, addedAt: Date.now() };
+    main().assets.push(item);
+    persist();
+    return item;
+}
+
+/** 고치기 (종류는 그대로, 값만 통째로) */
+export function updateAsset(id, patch) {
+    const a = main().assets.find(x => x.id === id);
+    if (!a) return;
+    Object.assign(a, patch);
+    persist();
+}
+
+/** 빼기 @returns { item, index } (되돌리기용) 또는 null */
+export function removeAsset(id) {
+    const list = main().assets;
+    const index = list.findIndex(x => x.id === id);
+    if (index < 0) return null;
+    const [item] = list.splice(index, 1);
+    persist();
+    return { item, index };
+}
+
+/** 뺀 자산 되돌리기 */
+export function restoreAsset({ item, index }) {
+    const list = main().assets;
     if (list.some(x => x.id === item.id)) return;
     list.splice(Math.min(index, list.length), 0, item);
     persist();
@@ -191,6 +231,10 @@ export const getQuotes = () => state.quotes;
 /** 받은 시세를 합쳐 저장 (담겨 있지 않은 종목의 시세는 지워요) */
 export function saveQuotes(fresh) {
     const keep = new Set(main().holdings.map(h => quoteKey(h.kind, h.code)));
+    for (const a of main().assets) {
+        if (a.type === 'gold') keep.add('gold:XAU');
+        if (a.type === 'coin') keep.add(`coin:${a.code}`);
+    }
     const next = {};
     for (const [k, v] of Object.entries({ ...state.quotes, ...fresh })) if (keep.has(k)) next[k] = v;
     state.quotes = next;
@@ -236,8 +280,8 @@ export function resetSettings() {
 
 /* ---------- 기기 저장 데이터 ---------- */
 
-/** 기기에 남길 게 있는지 (보유 종목이나 매매 기록이 하나라도 있으면) */
-export const hasData = () => state.portfolios.some(p => p.holdings.length > 0 || p.trades?.length > 0 || p.history?.length > 0)
+/** 기기에 남길 게 있는지 (보유 종목·주식 외 자산·매매 기록이 하나라도 있으면) */
+export const hasData = () => state.portfolios.some(p => p.holdings.length > 0 || p.assets?.length > 0 || p.trades?.length > 0 || p.history?.length > 0)
     || state.backups?.length > 0;
 
 /** 매매 기록 수 (삭제 확인창 문구용) */
@@ -246,13 +290,16 @@ export const tradeCount = () => state.portfolios.reduce((n, p) => n + (p.trades?
 /** 보유 종목 수 (삭제 확인창 문구용) */
 export const holdingCount = () => state.portfolios.reduce((n, p) => n + p.holdings.length, 0);
 
+/** 주식 외 자산 수 (삭제 확인창 문구용) */
+export const assetCount = () => state.portfolios.reduce((n, p) => n + (p.assets?.length ?? 0), 0);
+
 /* ---------- 백업 파일 (features/portfolio/backup.js가 파일로 만들고 읽어요) ---------- */
 
-/** 백업에 넣을 것: 보유 종목·매매 기록·설정 (시세는 다시 받으면 돼서 빼요) */
+/** 백업에 넣을 것: 보유 종목·주식 외 자산·매매 기록·설정 (시세는 다시 받으면 돼서 빼요) */
 export function exportData() {
     return {
         version: VERSION,
-        portfolios: state.portfolios.map(p => ({ id: p.id, name: p.name, holdings: p.holdings, trades: p.trades ?? [], history: p.history ?? [] })),
+        portfolios: state.portfolios.map(p => ({ id: p.id, name: p.name, holdings: p.holdings, assets: p.assets ?? [], trades: p.trades ?? [], history: p.history ?? [] })),
         settings: state.settings ?? {},
     };
 }
@@ -261,7 +308,7 @@ export function exportData() {
 export function replaceAll(data) {
     state = {
         version: VERSION,
-        portfolios: data.portfolios.map(p => ({ id: p.id, name: p.name, holdings: p.holdings, trades: p.trades ?? [], history: p.history ?? [] })),
+        portfolios: data.portfolios.map(p => ({ id: p.id, name: p.name, holdings: p.holdings, assets: p.assets ?? [], trades: p.trades ?? [], history: p.history ?? [] })),
         quotes: {},
         settings: data.settings ?? {},
         backups: state.backups ?? [],

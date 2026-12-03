@@ -8,7 +8,7 @@
  *   parseHoldings(text, lists, aliases) → { rows, note }
  *     토스 "내 투자" 보유 화면처럼  이름 / N주 / 평가금액 / 손익 (%)  이 반복되는 글자.
  *     평단 = (평가금액 − 손익) ÷ 수량. 손익 %로 검산하고, 부호가 빠졌거나 "현재가"로 보는 화면이어도 %가 맞는 쪽을 골라요.
- *     "내 기타 투자"(수량이 없는 펀드·CMA)는 건너뛰어요.
+ *     "내 기타 투자"(수량이 없는 펀드·CMA)는 종목으로 담지 않고 others로 따로 돌려줘요 → 주식 외 자산(평가금액·원금)으로 담기
  *   parseTradeHistory(text, lists, aliases) → { recs, note }
  *     거래 내역의 건마다 날짜·매수/매도·종목·수량·금액 (원·달러). 한 건씩 / 열 따로 모두 (농협 아이폰 글자는 열 따로)
  *   parseTrades(text) → { buys: [{ date, amt }], sells, note }
@@ -162,6 +162,21 @@ function matchName(raw, lists, aliases) {
 
 /* ---------- 보유 화면 ---------- */
 
+/** 이름 없이 증권사·은행 이름만 있는 줄 ("삼성증권", "미래에셋증권", "우리투자") — 기타 투자의 꼬리표 */
+const BROKER_ONLY = /^\S{0,6}(증권|투자증권|투자|은행)$/;
+
+/**
+ * "내 기타 투자" 이름 → 주식 외 자산 세부 종류 (assets.js VALUE_KINDS) 짐작
+ * @returns {'cma' | 'bond' | 'fund' | 'etc'}
+ */
+export function guessValueKind(name) {
+    const s = name.replace(/\s+/g, '');
+    if (/CMA|RP$|^RP|현금성|MMF|MMW|발행어음/i.test(s)) return 'cma';
+    if (/채권|국채|국고|회사채|금융채|전단채|bond|treasury/i.test(s)) return 'bond';
+    if (/펀드|투자신탁|자투자|TDF|인덱스|ETF|TIGER|KODEX|ACE|RISE|SOL|PLUS|KBSTAR|HANARO|ARIRANG|KOSEF|TIMEFOLIO/i.test(s)) return 'fund';
+    return 'etc';
+}
+
 /** 손익 %로 검산: 화면 %는 반올림돼 있어서 0.06%p 또는 2% 안쪽이면 맞다고 봐요 */
 const pctOk = (pnl, cost, pct) => cost > 0 && Math.abs(Math.abs(pnl) / cost * 100 - pct) <= Math.max(0.06, pct * 0.02);
 
@@ -195,7 +210,9 @@ function solveCost(g, qty) {
  * @returns {{ rows: Array<{ raw, stock, qty, avg, cur, ok, price, direct, value, cost }>, skipped: number, noQty?: boolean, note: string }}
  *   cur: 평단 통화 ('krw' | 'usd') · ok: 손익 %로 검산됨 · price: "현재가" 화면이라 평가금액 = 현재가 × 수량으로 풂
  *   direct: 화면에 평단이 그대로 있었음 · value·cost: 평가금액·매입금액 (평단 통화, 소수점 빠진 수량 고치기에 써요)
- *   noQty: 수량이 없는 화면("내 기타 투자")이라 담을 게 없음
+ *   noQty: 수량이 없는 화면("내 기타 투자")이라 담을 종목이 없음
+ *   others: 수량 없이 평가금액·손익만 있는 것 ("내 기타 투자"의 펀드·CMA) [{ raw, value, cost, cur, ok }] → 주식 외 자산으로
+ *     cost: 원금 = 평가금액 − 손익 (손익 %로 검산되면 ok). 손익이 없으면 cost null
  */
 export function parseHoldings(text, lists, aliases = {}) {
     const toks = tokenize(text);
@@ -213,14 +230,40 @@ export function parseHoldings(text, lists, aliases = {}) {
     /** 이름의 힘: 목록에 있는 이름 > 없는 이름, 같으면 긴 이름 (아이콘 글자는 짧아요) */
     const strength = (a) => (a.stock ? 100 : 0) + normalize(a.raw).length;
     let rows = [];
-    let skip = false;
+    // 수량(N주)이 하나도 없으면 처음부터 기타 투자로 읽어요 ("내 기타 투자" 제목이 잘린 캡처)
+    let skip = !toks.some(t => t.t === 'qty');
     let skipped = 0;
     let g = null;   // 지금 채우는 금액 묶음
+    const others = [];   // "내 기타 투자" 이름들 { raw, group }
+    let og = null;       // 그 금액 묶음
     for (let i = 0; i < toks.length; i++) {
         const tk = toks[i];
-        if (tk.t === 'other') { skip = true; g = null; continue; }
+        if (tk.t === 'other') {
+            skip = true; g = null; og = null;
+            // 제목 앞에서 모은 금액 없는 글자(상태 표시줄 "LTE" 등)는 버려요
+            for (let k = others.length - 1; k >= 0; k--) if (!others[k].group) { others.splice(k, 1); skipped--; }
+            continue;
+        }
         if (tk.t === 'resume') { skip = false; g = null; continue; }
-        if (skip) { if (tk.t === 'name') skipped++; continue; }
+        if (skip) {
+            // 기타 투자: 이름 → 금액 묶음(평가금액·손익·%) 짝짓기 (줄 서기 규칙은 아래 종목과 같아요, 수량만 없어요)
+            if (tk.t === 'name') {
+                if (BROKER_ONLY.test(normalize(tk.v))) continue;
+                skipped++;
+                others.push({ raw: tk.v, group: null });
+            } else if (tk.t === 'money') {
+                if (og && (og.closed || og.vals.length >= 2)) og = null;
+                if (!og) {
+                    og = { vals: [], pct: null, closed: false };
+                    const target = others.find(x => !x.group) ?? null;
+                    if (target) target.group = og;
+                }
+                og.vals.push(tk);
+            } else if (tk.t === 'pct') {
+                if (og && !og.pct) { og.pct = tk; og.closed = true; }
+            }
+            continue;
+        }
         if (tk.t === 'name') {
             const stock = matchName(tk.v, lists, aliases);
             const next = toks[i + 1];
@@ -266,14 +309,17 @@ export function parseHoldings(text, lists, aliases = {}) {
         k--;
     }
     rows = rows.filter(r => r.qty != null || r.group);
-    // 수량이 하나도 없는 글자 = 토스 "내 기타 투자"(펀드·CMA)처럼 수량이 없는 화면
+    // 수량이 하나도 없는 글자 = 토스 "내 기타 투자"(펀드·CMA)처럼 수량이 없는 화면 → 금액이 있는 이름은 모두 기타 투자로
     if (!rows.length || !rows.some(r => r.qty != null)) {
+        const all = othersOf([...others, ...rows.filter(r => r.group)]);
         const noQty = rows.length > 0 || skipped > 0;
         return {
-            rows: [], skipped, noQty,
-            note: noQty
-                ? '수량(N주)이 없는 화면이에요. 토스 "내 기타 투자"(펀드·CMA 등)는 수량이 없어 담을 수 없어요. "내 주식" 화면을 캡처해 주세요.'
-                : '종목 이름을 찾지 못했어요. 보유 종목 화면의 글자를 붙여 넣었는지 확인해 주세요.',
+            rows: [], skipped, noQty, others: all,
+            note: all.length
+                ? `수량(N주)이 없는 "내 기타 투자" 화면이에요. 펀드·CMA 등 ${all.length}개를 주식 외 자산으로 담을 수 있어요.`
+                : noQty
+                    ? '수량(N주)이 없는 화면이에요. 평가금액을 읽지 못했어요. "내 주식" 화면이나 금액이 보이는 화면을 캡처해 주세요.'
+                    : '종목 이름을 찾지 못했어요. 보유 종목 화면의 글자를 붙여 넣었는지 확인해 주세요.',
         };
     }
     rows = rows.map((r) => {
@@ -303,7 +349,29 @@ export function parseHoldings(text, lists, aliases = {}) {
         const better = (x) => (x.qty > 0 && x.avg > 0 ? 2 : 0) + (x.ok ? 1 : 0) + (x.stock.kind === 'us' && x.cur === 'usd' ? 1 : 0);
         if (better(r) > better(same)) out[out.indexOf(same)] = r;
     }
-    return { rows: out, skipped, note: '' };
+    return { rows: out, skipped, others: othersOf(others), note: '' };
+}
+
+/**
+ * 기타 투자 이름·금액 묶음 → { raw, value, cost, cur, ok } (금액이 없는 이름은 버리고, 같은 이름·금액은 하나만)
+ * 원금 = 평가금액 − 손익 (보유 종목과 같은 풀이, 수량 1)
+ */
+function othersOf(list) {
+    const out = [];
+    for (const o of list) {
+        const grp = o.group;
+        if (!grp?.vals.length) continue;
+        const cur0 = grp.vals.find(v => v.cur)?.cur ?? 'krw';
+        grp.vals.forEach(v => { v.cur ??= cur0; });
+        const c = solveCost(grp, 1);
+        if (!c) continue;
+        const value = c.value ?? grp.vals.find(v => !v.per && !v.cost)?.v ?? null;
+        if (value == null) continue;
+        const row = { raw: o.raw, value, cost: c.cost > 0 ? c.cost : null, cur: c.cur, ok: c.ok };
+        if (out.some(x => normalize(x.raw) === normalize(row.raw) && x.value === row.value)) continue;
+        out.push(row);
+    }
+    return out;
 }
 
 /* ---------- 거래 내역 ---------- */

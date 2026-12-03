@@ -53,10 +53,11 @@ export function setupDrawer({ onReset, onDeviceClear }) {
     $('deviceClearBtn').addEventListener('click', async () => {
         if (!portfolio.hasData()) return;
         const n = portfolio.holdingCount();
+        const a = portfolio.assetCount();
         const t = portfolio.tradeCount();
         const d = portfolio.getHistory().length;
         // "7종목, 매매 기록 9개, 자산 추이 기록 94일" (있는 것만). 다 없으면 백업 목록만 남은 경우
-        const what = [n && `${n}종목`, t && `매매 기록 ${t}개`, d && `자산 추이 기록 ${d}일`].filter(Boolean).join(', ') || '백업 기록';
+        const what = [n && `${n}종목`, a && `주식 외 자산 ${a}개`, t && `매매 기록 ${t}개`, d && `자산 추이 기록 ${d}일`].filter(Boolean).join(', ') || '백업 기록';
         const yes = await askConfirm({
             files: backupFilesBox(),
             title: '기기 저장 데이터를 지울까요?',

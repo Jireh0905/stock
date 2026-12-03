@@ -16,6 +16,7 @@ import { escapeHtml } from '../../core/stock-search.js';
 export const SECTIONS = [
     ['summary', '요약', '총 평가금액', false, false],
     ['list', '보유', '보유 종목', false, true],
+    ['assets', '주식 외', '주식 외 자산', false, true],
     ['chart', '비중', '한눈에 보기', false, true],
     ['history', '추이', '자산 추이', false, true],
     ['dividend', '배당', '예상 배당', true, true],

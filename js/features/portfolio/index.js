@@ -12,6 +12,7 @@
  *   backup.js ................. 백업 파일 저장·불러오기
  *   history.js / history-view.js / perf-data.js .. 자산 추이 (날마다 기록) · 지금 구성 그대로였다면 (가정 성과, 코스피·S&P500 비교)
  *   dividend.js / dividend-view.js ................ 예상 연 배당금 (세전·세후·수익률·월별 추정)
+ *   assets.js / assets-view.js / asset-quotes.js .. 주식 외 자산 (펀드·CMA·채권·금·코인·예금·적금) — 합계·비중·추이에만 더해요
  *   index.js .................. 화면 연결 · 시세 받기 · 자동 갱신 (이 파일)
  *
  * 시세: 국내는 네이버(core/naver.js, 모든 종목 한 번에), 미국은 트레이딩뷰(15분 지연, 한 번에).
@@ -55,8 +56,11 @@ import { loadPerf, perfFor, tickerOf, BENCH } from './perf-data.js';
 import { dividendsOf } from './dividend.js';
 import { dividendHtml } from './dividend-view.js';
 import { sectorOf } from './sector.js';
-import { parseHoldings, parseTrades, parseTradeHistory, looksLikeTrades, normalize } from './paste-import.js';
+import { parseHoldings, parseTrades, parseTradeHistory, looksLikeTrades, normalize, guessValueKind } from './paste-import.js';
 import { pasteHtml } from './paste-view.js';
+import { evaluateAssets, mergeTotals, readAsset, textsOf } from './assets.js';
+import { assetsHtml, assetFormHtml } from './assets-view.js';
+import { loadAssetQuotes } from './asset-quotes.js';
 
 const AUTO_REFRESH_MS = 30 * 1000;
 /** 매매 기록 종류 이름 */
@@ -138,8 +142,10 @@ export default {
                             <div data-slot="paste"></div>
                             <div data-search></div>
                             <div data-slot="form"></div>
+                            <button type="button" class="pf-link pf-asset-link" data-asset-jump>펀드·CMA·채권·금·코인·예금·적금은 [주식 외 자산]에 담아요 →</button>
                         </section>
                         <div data-slot="list" data-sec="list"></div>
+                        <div data-slot="assets" data-sec="assets"></div>
                         <div data-slot="log" data-sec="log"></div>
                         <div data-slot="sell" data-sec="sell"></div>
                         <div data-slot="backup" data-sec="backup"></div>
@@ -214,6 +220,11 @@ export default {
         let detailMode = 'buy';       // 펼친 칸의 탭: 'buy' 추가 매수 · 'sell' 매도 기록 · 'edit' 고치기
         let tradeValues = {};         // 추가 매수·매도 칸 글자 { date, price, qty, fx, fxAuto, fxNote }
         let tradeError = '';
+        // 주식 외 자산 칸: assetOpen = 'new'(새로 담기) | 자산 id(펼쳐서 고치기) | null
+        let assetOpen = null;
+        let assetType = 'value';
+        let assetValues = {};
+        let assetError = '';
 
         /**
          * 매수일 환율 찾기 상태 (담기·고치기 칸마다 따로, 미국 종목)
@@ -395,12 +406,28 @@ export default {
                 paste.rows.push(r);
                 setPasteStock(r, p.stock);
             }
+            // "내 기타 투자"(수량 없음) → 주식 외 자산 줄
+            // 같은 이름이 둘(다른 증권사의 같은 ETF)이면 평가금액이 가까운 것끼리 짝지어요
+            const usedAssets = new Set();
+            for (const o of res.others ?? []) {
+                const ex = store.getAssets()
+                    .filter(a => a.type === 'value' && !usedAssets.has(a.id) && normalize(a.src ?? a.name) === normalize(o.raw))
+                    .sort((a, b) => Math.abs(a.value - o.value) - Math.abs(b.value - o.value))[0];
+                if (ex) usedAssets.add(ex.id);
+                const same = ex && Math.abs(ex.value - o.value) < 0.005 && (o.cost == null || Math.abs(ex.principal - o.cost) < 0.005) && ex.cur === o.cur;
+                paste.rows.push({
+                    id: `p${++pasteSeq}`, kind: 'other', raw: o.raw, name: o.raw, akind: ex?.kind ?? guessValueKind(o.raw), cur: o.cur,
+                    valueText: textOf(o.value) || '0', costText: textOf(o.cost ?? (ex?.principal ?? o.value)), ok: o.ok,
+                    existing: ex ?? null, act: same ? 'same' : ex ? 'replace' : 'add', checked: !same,
+                });
+            }
+            const nOther = res.others?.length ?? 0;
             const notes = [];
             if (res.rows.length) notes.push(`${res.rows.length}종목을 찾았어요. 수량·평단을 확인하고 담으세요.`);
             if (res.note) notes.push(res.note);
-            if (res.skipped && !res.noQty) notes.push('"내 기타 투자"(펀드·CMA 등)는 수량이 없어 건너뛰었어요.');
+            else if (nOther) notes.push(`"내 기타 투자" ${nOther}개(펀드·CMA 등)는 수량이 없어서 아래에서 주식 외 자산으로 담아요.`);
             if (!lists.kr || !lists.us) notes.push('종목 목록을 다 받지 못해서 이름을 못 맞춘 종목이 있을 수 있어요.');
-            Object.assign(paste, { note: notes.join(' '), warn: !res.rows.length });
+            Object.assign(paste, { note: notes.join(' '), warn: !res.rows.length && !nOther });
             draw();
             fixOddQty();
         }
@@ -588,7 +615,22 @@ export default {
         /** [N종목 담기]: 새 종목은 담고, [바꾸기]를 고른 종목은 수량·평단을 바꿔요 (거래 내역이면 applyTrades) */
         function applyPaste() {
             if (paste.mode === 'trade') return applyTrades();
-            if (!/^\d{4}-\d{2}-\d{2}$/.test(paste.date) || paste.date > today()) {
+            // 주식 외 자산 줄 ("내 기타 투자") 값 확인
+            const otherVals = [];
+            for (const r of paste.rows.filter(x => x.kind === 'other' && x.checked)) {
+                const value = parseNumber(r.valueText);
+                const cost = parseNumber(r.costText);
+                const name = r.name.trim();
+                const error = !name ? '이름을 넣어 주세요' : !(value >= 0) || !r.valueText.trim() ? '평가금액을 넣어 주세요' : !(cost > 0) ? '원금을 넣어 주세요' : '';
+                if (error) {
+                    Object.assign(paste, { note: `${r.raw}: ${error}`, warn: true });
+                    draw();
+                    return view.querySelector(`[data-paste-row="${r.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                }
+                otherVals.push([r, { name, kind: r.akind, cur: r.cur, principal: cost, value, valueAt: today() }]);
+            }
+            const hasStock = paste.rows.some(r => r.kind !== 'other' && r.checked && r.stock);
+            if (hasStock && (!/^\d{4}-\d{2}-\d{2}$/.test(paste.date) || paste.date > today())) {
                 Object.assign(paste, { note: '매수일을 오늘이나 그 전 날짜로 넣어 주세요.', warn: true });
                 return draw();
             }
@@ -630,9 +672,23 @@ export default {
                     added++;
                 }
             }
-            const done = [added ? `${added}종목을 담았어요` : '', replaced ? `${replaced}종목을 바꿨어요` : ''].filter(Boolean).join(' · ');
+            let assetAdded = 0;
+            let assetReplaced = 0;
+            for (const [r, v] of otherVals) {
+                if (r.existing && store.getAssets().some(a => a.id === r.existing.id)) {
+                    store.updateAsset(r.existing.id, v);
+                    assetReplaced++;
+                } else {
+                    store.addAsset({ type: 'value', ...v, src: r.raw });   // src: 캡처 이름 (이름을 고쳐도 다음 붙여넣기에서 같은 자산으로 찾게)
+                    assetAdded++;
+                }
+            }
+            if (assetAdded) requestPersist();
+            const done = [added ? `${added}종목을 담았어요` : '', replaced ? `${replaced}종목을 바꿨어요` : '',
+                assetAdded ? `주식 외 ${assetAdded}개를 담았어요` : '', assetReplaced ? `주식 외 ${assetReplaced}개를 바꿨어요` : ''].filter(Boolean).join(' · ');
             showToast(done || '바뀐 종목이 없어요');
             closePaste();
+            if (otherVals.length) recordToday();
         }
 
         /** 나눠 산 평균 환율 칸 [글자 붙여넣기]: 거래 내역 글자 → 구매 건 줄 */
@@ -680,29 +736,48 @@ export default {
         const draw = () => {
             if (!view.isConnected) return;
             const holdings = store.getHoldings();
+            const assets = store.getAssets();
             if (openId && !holdings.some(h => h.id === openId)) openId = null;
+            if (assetOpen && assetOpen !== 'new' && !assets.some(a => a.id === assetOpen)) assetOpen = null;
+            const any = holdings.length > 0 || assets.length > 0;
             // 저장 안내는 맨 아래, "창을 닫으면 사라져요" 경고는 맨 위
             const persistent = store.isPersistent();
             morph(slot('notice'), persistent ? noticeHtml(true) : '');
             morph(slot('warn'), persistent ? '' : noticeHtml(false));
             // 종목 담기 칸: [+ 담기]로 열었거나, 고른 종목이 있거나, 담은 종목이 없을 때
             const addCard = view.querySelector('.pf-add');
-            addCard.hidden = !(addOpen || picked || paste.open || !holdings.length);
-            addCard.querySelector('[data-add-close]').hidden = !holdings.length;
-            morph(slot('paste'), pasteHtml(paste, { checkedCount: paste.rows.filter(r => r.checked && r.stock).length, today: today() }));
+            addCard.hidden = !(addOpen || picked || paste.open || !any);
+            addCard.querySelector('[data-add-close]').hidden = !any;
+            morph(slot('paste'), pasteHtml(paste, { checkedCount: paste.rows.filter(r => r.checked && (r.stock || r.kind === 'other')).length, today: today() }));
             drawForm();
-            if (!holdings.length) {
+            const fx = getFx();
+            const av = evaluateAssets(assets, store.getQuotes(), fx, today());
+            const ev = evaluate(holdings, store.getQuotes(), fx);
+            const all = { ...ev, total: mergeTotals(ev, av) };   // 요약·도넛: 주식 + 주식 외 자산
+            if (!any) {
                 morph(slot('summary'), emptyHtml());
                 ['chart', 'fx', 'list'].forEach(n => morph(slot(n), ''));
             } else {
-                const fx = getFx();
-                const ev = evaluate(holdings, store.getQuotes(), fx);
-                morph(slot('summary'), summaryHtml(ev, live));
-                put('chart', () => chartHtml(ev, { tab: ui.chartTab, by: ui.by, sectorOf: sectorOfH, sectorStatus: perfNow()?.status ?? 'loading' }), () => {
-                    const top = [...ev.rows].sort((a, b) => b.weight - a.weight)[0];
-                    return top ? `1위 ${top.h.name} ${top.weight.toFixed(1)}%` : '';
+                morph(slot('summary'), summaryHtml(all, live));
+                put('chart', () => chartHtml(all, { tab: ui.chartTab, by: ui.by, sectorOf: sectorOfH, sectorStatus: perfNow()?.status ?? 'loading', assets: av.rows }), () => {
+                    const top = [...ev.rows.map(r => [r.h.name, r.valueKrw]), ...av.rows.map(r => [r.a.name, r.valueKrw])].sort((a, b) => b[1] - a[1])[0];
+                    return top ? `1위 ${top[0]} ${((top[1] / (all.total.valueKrw || 1)) * 100).toFixed(1)}%` : '';
                 });
-                morph(slot('fx'), ev.total.usCount ? fxLineHtml(fx, getFxSource()) : '');
+                // 기준 환율 줄: 미국 종목이나 달러·금(국제 시세) 자산이 있을 때
+                const fxUsed = ev.total.usCount || assets.some(a => a.type === 'gold' || (a.type === 'value' && a.cur === 'usd'));
+                morph(slot('fx'), fxUsed ? fxLineHtml(fx, getFxSource()) : '');
+            }
+            // 주식 외 자산 카드는 늘 보여요 (비어 있으면 담기 안내)
+            const assetForm = assetOpen
+                ? assetFormHtml(assetOpen === 'new' ? assetType : assets.find(a => a.id === assetOpen).type, assetValues, { mode: assetOpen === 'new' ? 'add' : 'edit', error: assetError, today: today() })
+                : '';
+            put('assets', () => assetsHtml(av, { openId: assetOpen === 'new' ? null : assetOpen, form: assetForm, total: all.total.valueKrw, newOpen: assetOpen === 'new' }),
+                () => (assets.length ? `${assets.length}개 · ${shortKrw(av.total.valueKrw)} · ${signedShortKrw(av.total.plKrw)}` : '아직 담은 자산이 없어요'));
+            if (!holdings.length && any) {
+                put('list', () => listHtml(ev, { rows: [], sort: ui.sort, openId: null, fx, etfOf, etfRate: 0, detailBody, sectorOf: sectorOfH, addOpen: !addCard.hidden }),
+                    () => '아직 담은 주식이 없어요');
+            }
+            if (holdings.length) {
                 const rows = sortRows(ev.rows, ui.sort, openId ? order : null);
                 order = rows.map(r => r.h.id);
                 const settings = store.getSettings();
@@ -729,7 +804,7 @@ export default {
             drawHistory();
             drawDividend();
             drawLog();
-            put('backup', () => backupHtml({ holdings: holdings.length, trades: store.getTrades().length, keep: persistState() }), () => {
+            put('backup', () => backupHtml({ holdings: holdings.length, assets: assets.length, trades: store.getTrades().length, keep: persistState() }), () => {
                 const last = store.getBackups().at(-1);
                 if (!last) return '아직 백업하지 않았어요';
                 const d = new Date(last.at);
@@ -745,7 +820,7 @@ export default {
         const shownSections = () => SECTIONS.map(s => s[0]).filter(id => slot(id)?.firstElementChild);
 
         const drawNav = () => {
-            morph(slot('nav'), store.getHoldings().length ? navHtml(shownSections(), activeSec) : '');
+            morph(slot('nav'), store.getHoldings().length || store.getAssets().length ? navHtml(shownSections(), activeSec) : '');
         };
 
         /** 칩 강조만 바꿔요 (스크롤할 때마다 다시 그리지 않게) */
@@ -808,7 +883,7 @@ export default {
         const drawHistory = () => {
             const holdings = store.getHoldings();
             const history = store.getHistory();
-            if (!holdings.length && !history.length) return morph(slot('history'), '');
+            if (!holdings.length && !store.getAssets().length && !history.length) return morph(slot('history'), '');
             let wi = null, bench = null, fxMissing = false;
             const tickers = perfTickers();
             const key = [...new Set(tickers)].sort().join(',');
@@ -881,20 +956,26 @@ export default {
         /**
          * @param {{ kr?: boolean, us?: boolean }} which - 받을 쪽 (기본: 둘 다)
          */
-        async function load({ kr = true, us = true } = {}) {
+        async function load({ kr = true, us = true, other = kr } = {}) {
             const holdings = store.getHoldings();
             const krCodes = kr ? [...new Set(holdings.filter(h => h.kind === 'kr').map(h => h.code))] : [];
             const usStocks = us ? holdings.filter(h => h.kind === 'us') : [];
-            if (!krCodes.length && !usStocks.length) return draw();
+            // 금·코인 (국내 시세를 받을 때 같이. 코인은 밤에도 움직여서 자동 갱신 때도)
+            const quoted = other ? store.getAssets().filter(a => a.type === 'gold' || a.type === 'coin') : [];
+            if (!krCodes.length && !usStocks.length && !quoted.length) {
+                recordToday();   // 예금·적금·펀드만 있어도 오늘 기록은 남겨요
+                return draw();
+            }
             if (!isOnline()) {
                 live.error = '인터넷 연결이 없어서 지난 값이에요';
                 return draw();
             }
             live.loading = true;
             draw();
-            const [krRes, usRes] = await Promise.allSettled([
+            const [krRes, usRes, assetRes] = await Promise.allSettled([
                 krCodes.length ? loadItems(krCodes) : null,
                 usStocks.length ? loadUsQuotes(usStocks) : null,
+                quoted.length ? loadAssetQuotes(quoted) : null,
             ]);
             const fresh = {};
             const errors = [];
@@ -916,14 +997,87 @@ export default {
                 errors.push('미국 시세를 못 받았어요');
                 console.warn('[포트폴리오] 미국 시세:', usRes.reason);
             }
+            if (assetRes.status === 'fulfilled' && assetRes.value) {
+                Object.assign(fresh, assetRes.value.fresh);
+                errors.push(...assetRes.value.errors);
+            }
             store.saveQuotes(fresh);
-            // 자산 추이: 모든 종목 시세가 있으면 오늘 평가금액을 남겨요 (같은 날은 덮어써서 마지막 값)
-            const snap = snapshotOf(evaluate(store.getHoldings(), store.getQuotes(), getFx()), getFx());
-            if (snap) store.recordHistory(snap);
+            recordToday();
             live.loading = false;
             live.error = errors.join(' · ');
             if (Object.keys(fresh).length) live.time = Date.now();
             draw();
+        }
+
+        /** 자산 추이: 모든 종목·자산 시세가 있으면 오늘 평가금액을 남겨요 (같은 날은 덮어써서 마지막 값) */
+        function recordToday() {
+            const fx = getFx();
+            const quotes = store.getQuotes();
+            const snap = snapshotOf(evaluate(store.getHoldings(), quotes, fx), fx, undefined, evaluateAssets(store.getAssets(), quotes, fx, today()));
+            if (snap) store.recordHistory(snap);
+        }
+
+        /* ---------- 주식 외 자산 담기·고치기·빼기 ---------- */
+
+        /** 자산 칸을 새로 만들게 (morph는 이미 친 칸의 글자를 바꾸지 못해서) */
+        function freshAssetForm() {
+            view.querySelectorAll('.pf-asset-form').forEach(el => el.remove());
+            slot('assets').__html = '';
+        }
+
+        /** 새로 담기 칸의 처음 값 (종류마다) */
+        function assetDefaults(type) {
+            if (type === 'deposit') return { start: today(), comp: 'simple', tax: 'normal' };
+            if (type === 'saving') return { start: today(), months: '12', comp: 'simple', tax: 'normal' };
+            if (type === 'value') return { kind: 'fund', cur: 'krw', valueAt: today() };
+            return {};
+        }
+
+        function openAsset(id) {
+            freshAssetForm();
+            assetError = '';
+            if (id === 'new') {
+                assetValues = assetDefaults(assetType);
+            } else {
+                const a = store.getAssets().find(x => x.id === id);
+                if (!a) return;
+                assetValues = textsOf(a, textOf);
+            }
+            assetOpen = id;
+            if (folded('assets')) store.setFold('assets', false);
+            draw();
+            requestAnimationFrame(() => view.querySelector('.pf-asset-form')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+        }
+
+        function saveAsset() {
+            const editing = assetOpen !== 'new' ? store.getAssets().find(a => a.id === assetOpen) : null;
+            const type = editing ? editing.type : assetType;
+            const res = readAsset(type, assetValues, parseNumber, today());
+            if (res.error) { assetError = res.error; return draw(); }
+            if (editing) {
+                store.updateAsset(editing.id, res);
+                showToast(`${res.name}을(를) 고쳤어요`);
+            } else {
+                store.addAsset(res);
+                requestPersist();
+                showToast(`${res.name}을(를) 담았어요`);
+            }
+            freshAssetForm();
+            assetOpen = null;
+            assetError = '';
+            draw();
+            if (res.type === 'gold' || (res.type === 'value' && res.cur === 'usd')) autoFx();
+            if (res.type === 'gold' || res.type === 'coin') load({ kr: false, us: false, other: true });
+            else recordToday();
+        }
+
+        function removeAssetNow() {
+            const a = store.getAssets().find(x => x.id === assetOpen);
+            if (!a) return;
+            const r = store.removeAsset(a.id);
+            freshAssetForm();
+            assetOpen = null;
+            if (r) setUndo({ type: 'asset', ...r, text: `${withEulReul(a.name)} 뺐어요` });
         }
 
         /** 오늘 환율 받아서 기준 환율로 (버튼, 또는 처음 열 때 한 번) */
@@ -1225,7 +1379,7 @@ export default {
             const when = b.savedAt ? new Date(b.savedAt).toLocaleString('ko-KR') : '알 수 없음';
             const yes = await askConfirm({
                 title: '백업으로 바꿀까요?',
-                message: `지금: ${store.getHoldings().length}종목 · 기록 ${store.getTrades().length}개\n백업: ${b.holdings}종목 · 기록 ${b.trades}개 (${when} 저장)\n지금 포트폴리오는 백업 내용으로 통째로 바뀌어요.`,
+                message: `지금: ${store.getHoldings().length}종목${store.getAssets().length ? ` · 주식 외 ${store.getAssets().length}개` : ''} · 기록 ${store.getTrades().length}개\n백업: ${b.holdings}종목${b.assets ? ` · 주식 외 ${b.assets}개` : ''} · 기록 ${b.trades}개 (${when} 저장)\n지금 포트폴리오는 백업 내용으로 통째로 바뀌어요.`,
                 ok: '바꾸기',
                 danger: true,
             });
@@ -1328,11 +1482,35 @@ export default {
                 else tradeError = '';
                 return draw();   // 아래 "= $…" 글자와 미리 보기
             }
+            // 주식 외 자산 칸 (숫자는 쉼표, 이름·코드·날짜·고르기는 그대로)
+            if (t.matches('[data-af]')) {
+                const k = t.dataset.af;
+                if (t.tagName === 'INPUT' && t.type !== 'date' && !t.hasAttribute('data-af-text')) formatInput(t);
+                assetValues = { ...assetValues, [k]: t.value };
+                // 평가금액을 고치면 기준일은 오늘로 (기준일 칸에도 보이게)
+                if (k === 'value' && assetValues.valueAt !== today()) {
+                    assetValues.valueAt = today();
+                    const d = view.querySelector('.pf-asset-form [data-af="valueAt"]');
+                    if (d) d.value = today();
+                }
+                assetError = '';
+                // 예금·적금 미리 보기와 오류 글자만 바뀌어요 (입력칸은 그대로)
+                return draw();
+            }
             // 캡처 글자로 담기: 붙인 글자 · 미리 보기 줄의 수량·평단
             if (t.matches('[data-paste-text]')) { paste.text = t.value; return; }
             if (t.matches('[data-paste-date]')) {
                 paste.date = t.value;
                 paste.rows.filter(r => r.kind === 'trade').forEach(calcTrade);   // 날짜 없는 건의 순서가 바뀔 수 있어요
+                return;
+            }
+            // "내 기타 투자" 줄: 종류·이름·평가금액·원금
+            if (t.matches('[data-paste-okind], [data-paste-oname], [data-paste-oval], [data-paste-ocost]')) {
+                const r = pasteRow(t.dataset.pasteOkind ?? t.dataset.pasteOname ?? t.dataset.pasteOval ?? t.dataset.pasteOcost);
+                if (!r) return;
+                if (t.dataset.pasteOkind) r.akind = t.value;
+                else if (t.dataset.pasteOname) r.name = t.value;
+                else { formatInput(t); if (t.dataset.pasteOval) r.valueText = t.value; else r.costText = t.value; }
                 return;
             }
             if (t.matches('[data-paste-qty], [data-paste-avg]')) {
@@ -1608,6 +1786,41 @@ export default {
                 return;
             }
             if (t('[data-add-close]')) { addOpen = false; picked = null; paste.open = false; paste.target = null; return draw(); }
+            // 주식 외 자산
+            if (t('[data-asset-new]')) {
+                if (assetOpen === 'new') { freshAssetForm(); assetOpen = null; return draw(); }
+                return openAsset('new');
+            }
+            if (t('[data-asset-jump]')) {
+                addOpen = false; picked = null; paste.open = false;
+                return openAsset('new');
+            }
+            const at = t('[data-asset-toggle]');
+            if (at) {
+                if (assetOpen === at.dataset.assetToggle) { freshAssetForm(); assetOpen = null; return draw(); }
+                return openAsset(at.dataset.assetToggle);
+            }
+            const aType = t('[data-af-type]');
+            if (aType) {
+                if (aType.dataset.afType === assetType) return;
+                assetType = aType.dataset.afType;
+                const keep = assetValues.name;
+                freshAssetForm();
+                assetValues = { ...assetDefaults(assetType), ...(keep && assetType === 'value' ? { name: keep } : {}) };
+                assetError = '';
+                return draw();
+            }
+            const aPick = t('[data-af-pick]');
+            if (aPick) {
+                const k = aPick.dataset.afPick;
+                if (assetValues[k] === aPick.dataset.val) return;
+                assetValues = { ...assetValues, [k]: aPick.dataset.val };
+                if (k === 'cur') freshAssetForm();   // $ ⇄ 원 칸 모양이 바뀌어요
+                return draw();
+            }
+            if (t('[data-af-save]')) return saveAsset();
+            if (t('[data-af-cancel]')) { freshAssetForm(); assetOpen = null; return draw(); }
+            if (t('[data-af-remove]')) return removeAssetNow();
             if (t('[data-add]')) return add();
             if (t('[data-cancel]')) { picked = null; return draw(); }
             if (t('[data-save]')) return save();
@@ -1646,6 +1859,7 @@ export default {
             }
             if (t('[data-undo]')) {
                 if (removed?.type === 'trade') store.restoreTrade(removed);
+                else if (removed?.type === 'asset') store.restoreAsset(removed);
                 else if (removed) store.restoreHolding(removed);
                 removed = null;
                 clearTimeout(undoTimer);
@@ -1713,7 +1927,7 @@ export default {
         checkPersist().then(draw);
 
         // 처음: 30초 안에 받은 시세가 있으면 그대로, 아니면 새로 받기
-        if (store.getHoldings().some(h => h.kind === 'us')) autoFx();
+        if (store.getHoldings().some(h => h.kind === 'us') || store.getAssets().some(a => a.type === 'gold' || (a.type === 'value' && a.cur === 'usd'))) autoFx();
         if (Date.now() - live.time > AUTO_REFRESH_MS) load();
         else draw();
 

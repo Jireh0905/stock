@@ -82,6 +82,11 @@ function validHolding(h) {
         && (h.kind === 'kr' || typeof h.exchange === 'string');
 }
 
+/** 주식 외 자산 한 개가 맞는 모양인지 (자세한 값은 화면에서 고칠 수 있어서 종류·이름만) */
+function validAsset(a) {
+    return a && typeof a.id === 'string' && typeof a.name === 'string' && ['value', 'deposit', 'saving', 'gold', 'coin'].includes(a.type);
+}
+
 /** 매매 기록 한 개가 맞는 모양인지 */
 function validTrade(t) {
     return t && (t.side === 'buy' || t.side === 'sell' || t.side === 'edit') && (t.kind === 'kr' || t.kind === 'us')
@@ -124,6 +129,8 @@ function parseBackup(text, notJson) {
         if (typeof p.id !== 'string' || !Array.isArray(p.holdings)) throw new Error('백업 파일 모양이 달라요');
         p.trades ??= [];
         p.history ??= [];   // 자산 추이 기록이 생기기 전 백업도 그대로 받아요
+        p.assets ??= [];    // 주식 외 자산이 생기기 전 백업도
+        if (!Array.isArray(p.assets) || p.assets.some(a => !validAsset(a))) throw new Error('주식 외 자산 모양이 달라요');
         if (!Array.isArray(p.trades)) throw new Error('매매 기록 모양이 달라요');
         if (!Array.isArray(p.history) || p.history.some(x => typeof x?.d !== 'string' || !isNum(x.v) || !isNum(x.c))) {
             throw new Error('자산 추이 기록 모양이 달라요');
@@ -137,6 +144,7 @@ function parseBackup(text, notJson) {
     return {
         data,
         holdings: data.portfolios.reduce((n, p) => n + p.holdings.length, 0),
+        assets: data.portfolios.reduce((n, p) => n + p.assets.length, 0),
         trades: data.portfolios.reduce((n, p) => n + p.trades.length, 0),
         days: data.portfolios.reduce((n, p) => n + p.history.length, 0),
         savedAt: typeof data.savedAt === 'string' ? data.savedAt : null,

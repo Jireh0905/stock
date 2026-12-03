@@ -2050,6 +2050,7 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
 .pf-grid [data-slot="fx"] { order: 2; }
 .pf-grid .pf-add { order: 3; }
 .pf-grid [data-slot="list"] { order: 4; }
+.pf-grid [data-slot="assets"] { order: 4; }   /* 보유 종목 바로 아래 (같은 order라 HTML 순서) */
 .pf-grid [data-slot="chart"] { order: 5; }
 .pf-grid [data-slot="history"] { order: 6; }
 .pf-grid [data-slot="dividend"] { order: 7; }
@@ -2404,3 +2405,29 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
 .pf-keep .mini-btn { margin-top: 8px; }
 .pf-keep.is-on { border-color: var(--primary); background: var(--primary-weak); }
 .pf-keep.is-on b { color: var(--primary); }
+
+/* ---------- 주식 외 자산 (assets-view.js) ---------- */
+.ss-tag.is-asset { background: #fff4e6; color: #e8590c; }
+@media (prefers-color-scheme: dark) { .ss-tag.is-asset { background: #3a2412; color: #ffa94d; } }
+.pf-asset-empty { margin: 12px 0 4px; font-size: 0.875rem; line-height: 1.6; color: var(--text-2); }
+.pf-asset-sum { margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--border); }
+.pf-asset-sum li { padding: 7px 0; font-size: 0.875rem; font-weight: 600; }
+.pf-asset-sum small, .pf-sum-rows small { margin-left: 4px; font-size: 0.75rem; font-weight: 600; }
+.pf-assets > .pf-asset-form { margin-top: 12px; }
+.pf-detail > .pf-asset-form { margin-top: 0; padding-top: 4px; border-top: 0; }
+.segmented.pf-af-types { display: flex; flex-wrap: wrap; gap: 3px; margin-bottom: 14px; padding: 3px; }
+.pf-af-types button { flex: 1 1 auto; height: 32px; padding: 0 10px; font-size: 0.8125rem; white-space: nowrap; }
+.pf-af-types button[aria-pressed="true"], .pf-af-pick button[aria-pressed="true"] {
+    background: var(--surface); color: var(--primary); box-shadow: 0 1px 3px rgba(0,0,0,.08);
+}
+.segmented.pf-af-pick { padding: 3px; }
+.pf-af-pick button { height: 38px; font-size: 0.875rem; }
+.pf-af-select select {
+    width: 100%; min-width: 0; height: 52px; padding: 0 12px; border: 1.5px solid transparent; border-radius: var(--radius-sm);
+    background: var(--surface-2); color: var(--text); font: inherit; font-size: 1rem; font-weight: 600;
+}
+.pf-af-preview { margin-top: 14px; padding: 6px 12px; border-radius: var(--radius-sm); background: var(--surface-2); }
+.pf-af-preview li { padding: 6px 0; font-size: 0.8125rem; }
+.pf-af-preview small { margin-left: 4px; color: var(--text-3); }
+.pf-af-preview .pf-af-total { font-weight: 700; font-size: 0.9375rem; color: var(--primary); }
+.pf-asset-link { display: block; margin-top: 12px; text-align: left; }

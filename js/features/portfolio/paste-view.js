@@ -2,13 +2,14 @@
  * paste-view.js — "캡처 글자로 담기" 칸 HTML (종목 담기 카드 안)
  *
  * 닫혀 있으면 버튼 한 줄, 열면: 기기별 글자 복사 방법 → 붙여넣기 칸 → [읽기] → 미리 보기 → [N종목 담기]
- *   보유 화면: 매수일 칸 + 종목마다 체크·수량·평단·상태
+ *   보유 화면: 매수일 칸 + 종목마다 체크·수량·평단·상태 + "내 기타 투자"(수량 없음)는 주식 외 자산 줄(종류·이름·평가금액·원금)
  *   거래 내역: 종목마다 계산 결과(→ N주 · 평단) + 건별 목록(날짜·매수/매도·수량·금액, 건마다 체크)
  * 상태와 계산은 index.js가 들고, 여기는 그리기만 해요.
  */
 import { escapeHtml } from '../../core/stock-search.js';
 import { parseNumber, wonPrecise, won } from '../../core/format.js';
 import { kindTag } from './view.js';
+import { VALUE_KINDS } from './assets.js';
 
 const qtyText = (n) => n.toLocaleString('ko-KR', { maximumFractionDigits: 6 });
 const priceOf = (kind, n) => (kind === 'us' ? `$${n.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}` : `${wonPrecise(Math.round(n))}원`);
@@ -32,19 +33,21 @@ export function pasteHtml(paste, { checkedCount, today }) {
         return `<button type="button" class="text-btn pf-paste-open" data-paste-open>캡처 글자로 여러 종목 한 번에 담기 ▾</button>`;
     }
     const trade = paste.mode === 'trade';
-    const rows = paste.rows.map(r => (r.kind === 'trade' ? tradeRowHtml(r) : rowHtml(r))).join('');
-    // 매수일: 보유 화면은 늘, 거래 내역은 날짜를 못 읽은 건이 있을 때만
-    const needDate = paste.rows.length && (!trade || paste.rows.some(r => r.recs?.some(x => !x.date)));
+    const rows = paste.rows.map(r => (r.kind === 'trade' ? tradeRowHtml(r) : r.kind === 'other' ? otherRowHtml(r) : rowHtml(r))).join('');
+    const hasOther = paste.rows.some(r => r.kind === 'other');
+    // 매수일: 보유 화면(종목이 있을 때)은 늘, 거래 내역은 날짜를 못 읽은 건이 있을 때만
+    const needDate = paste.rows.length && (trade ? paste.rows.some(r => r.recs?.some(x => !x.date)) : paste.rows.some(r => r.kind !== 'other'));
     const dateBox = needDate ? `
         <label class="field pf-paste-date">
             <span class="field-label">${trade ? '날짜를 못 읽은 건의 날짜' : '매수일'}</span>
             <input type="date" data-paste-date value="${escapeHtml(paste.date)}" max="${today}" aria-label="${trade ? '날짜를 못 읽은 건의 날짜' : '매수일'}">
             <span class="hint">${trade ? '그 건들은 이 날짜로 기록해요.' : '매매 기록에 이 날짜로 매수가 남아요 (기본 오늘).'}</span>
         </label>` : '';
-    const applyText = checkedCount ? (trade ? `고른 ${checkedCount}종목 기록 담기` : `고른 ${checkedCount}종목 담기`) : '담을 종목을 골라 주세요';
+    const applyText = checkedCount ? (trade ? `고른 ${checkedCount}종목 기록 담기` : `고른 ${checkedCount}${hasOther ? '개' : '종목'} 담기`) : '담을 종목을 골라 주세요';
     const foot = trade
         ? '건마다 실제 날짜로 매매 기록에 남고, 매도는 실현 손익도 계산해요. 이미 담긴 종목은 [기록 더하기](매매 기록에 없는 건만 지금 보유에 이어서) · [바꾸기](이 내역만으로 다시 계산) · [건너뛰기]. 미국 종목은 건마다 그날 유럽중앙은행 기준 환율을 매수 환율로 넣어요.'
-        : '새 종목은 담고, 이미 담긴 종목은 [바꾸기]를 고른 것만 수량·평단을 바꿔요 (매매 기록에 남아요). 미국 종목 매수 환율은 비워 두니 나중에 고치기에서 [그날 환율]로 넣으세요.';
+        : '새 종목은 담고, 이미 담긴 종목은 [바꾸기]를 고른 것만 수량·평단을 바꿔요 (매매 기록에 남아요). 미국 종목 매수 환율은 비워 두니 나중에 고치기에서 [그날 환율]로 넣으세요.'
+            + (hasOther ? ' "내 기타 투자"는 주식 외 자산(평가금액·원금)으로 담고, 같은 이름이 있으면 평가금액만 오늘 값으로 바꿔요.' : '');
     const note = paste.note ? `<p class="hint pf-paste-note${paste.warn ? ' is-warn' : ''}" role="status">${escapeHtml(paste.note)}</p>` : '';
     return `
         <div class="pf-paste">
@@ -121,6 +124,49 @@ function rowHtml(r) {
 }
 
 const normalizeSoft = (s) => s.replace(/\s+/g, '').toLowerCase();
+
+/**
+ * "내 기타 투자" 줄 → 주식 외 자산 (평가금액형)
+ * r: { id, kind: 'other', raw, name, akind, cur, valueText, costText, ok, existing, act: 'add'|'replace'|'skip'|'same', checked }
+ */
+function otherRowHtml(r) {
+    const usd = r.cur === 'usd';
+    const money = (attr, label, text) => `
+        <label class="field">
+            <span class="field-label">${label}</span>
+            <span class="input-wrap${usd ? ' prefix' : ''}">${usd ? '<span class="prefix-unit">$</span>' : ''}<input ${attr}="${r.id}" inputmode="decimal" autocomplete="off" placeholder="0" value="${escapeHtml(text)}">${usd ? '' : '<span class="unit">원</span>'}</span>
+        </label>`;
+    const ex = r.existing;
+    const exMoney = (n) => (ex?.cur === 'usd' ? `$${n.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}` : `${won(n)}원`);
+    const status = r.act === 'same'
+        ? '<div class="pf-paste-act"><span>이미 같은 값으로 담겨 있어요</span></div>'
+        : ex
+            ? `<div class="pf-paste-act"><span>이미 담겨 있어요 · 지금 평가 ${exMoney(ex.value)} · 체크하면 오늘 값으로 바꿔요</span></div>`
+            : '<div class="pf-paste-act"><span class="pf-paste-new">주식 외 자산으로 새로 담기</span></div>';
+    return `
+        <div class="pf-paste-row pf-paste-other${r.checked ? '' : ' is-off'}" data-paste-row="${r.id}">
+            <label class="pf-paste-head">
+                <input type="checkbox" data-paste-check="${r.id}" ${r.checked ? 'checked' : ''} ${r.act === 'same' ? 'disabled' : ''} aria-label="${escapeHtml(r.raw)} 주식 외 자산으로 담기">
+                <span class="pf-paste-name"><span class="ss-tag is-asset">주식 외</span><b>${escapeHtml(r.raw)}</b></span>
+            </label>
+            <div class="grid-2 pf-paste-fields">
+                <label class="field">
+                    <span class="field-label">종류</span>
+                    <span class="input-wrap pf-af-select"><select data-paste-okind="${r.id}">${VALUE_KINDS.map(([k, t]) => `<option value="${k}"${k === r.akind ? ' selected' : ''}>${t}</option>`).join('')}</select></span>
+                </label>
+                <label class="field">
+                    <span class="field-label">이름</span>
+                    <span class="input-wrap"><input data-paste-oname="${r.id}" autocomplete="off" value="${escapeHtml(r.name)}"></span>
+                </label>
+            </div>
+            <div class="grid-2 pf-paste-fields">
+                ${money('data-paste-oval', '평가금액', r.valueText)}
+                ${money('data-paste-ocost', '원금', r.costText)}
+            </div>
+            ${r.ok ? '' : '<p class="hint is-warn">손익을 읽지 못했거나 %와 맞지 않아요. 원금을 확인해 주세요.</p>'}
+            ${status}
+        </div>`;
+}
 
 /** 금액: 캡처 통화 그대로 */
 const amtOf = (cur, n) => (cur === 'usd' ? `$${n.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}` : `${won(n)}원`);

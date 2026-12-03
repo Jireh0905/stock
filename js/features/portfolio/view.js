@@ -3,7 +3,7 @@
  *
  *   noticeHtml ..... "이 기기에 저장돼요" 안내
  *   formHtml ....... 담기·고치기 입력칸 (국내: 평단 원·수량 / 미국: 평단 $·수량·매수 환율)
- *   summaryHtml .... 요약 카드 (총 평가·매입·손익·수익률·오늘 변동)
+ *   summaryHtml .... 요약 카드 (총 평가·매입·손익·수익률·오늘 변동, 주식 외 자산이 있으면 주식 / 주식 외로 나눠서)
  *   chartHtml ...... 그래프 카드 [비중 | 손익]
  *   listHtml ....... 보유 종목 목록 (누르면 펼쳐서 고치기·빼기)
  */
@@ -227,11 +227,18 @@ export function formHtml(stock, values, { mode, fx, error = '', fxPending = fals
 
 /* ---------- 요약 ---------- */
 
+/**
+ * @param {object} ev - calc.evaluate 결과. total은 assets.js mergeTotals로 주식 외 자산까지 더한 합계일 수 있어요
+ *   (stockValue·stockPl·assetValue·assetPl·assetCount가 있으면 주식 / 주식 외로 나눠 보여줘요)
+ */
 export function summaryHtml(ev, { time, loading, error }) {
     const t = ev.total;
     const status = loading ? '시세 받는 중…'
         : time ? `${clockTime(new Date(time))} 기준` : '';
-    const parts = [t.krCount && `국내 ${t.krCount}종목`, t.usCount && `미국 ${t.usCount}종목`].filter(Boolean).join(' · ');
+    const parts = [t.krCount && `국내 ${t.krCount}종목`, t.usCount && `미국 ${t.usCount}종목`, t.assetCount && `주식 외 ${t.assetCount}개`].filter(Boolean).join(' · ');
+    const split = t.assetCount && (t.krCount || t.usCount) ? `
+                <li class="sub"><span>주식</span><span>${krw(Math.round(t.stockValue))} <small class="tone-${tone(t.stockPl)}">${signedKrw(t.stockPl)}</small></span></li>
+                <li class="sub"><span>주식 외 자산</span><span>${krw(Math.round(t.assetValue))} <small class="tone-${tone(t.assetPl)}">${signedKrw(t.assetPl)}</small></span></li>` : '';
     return `
         <section class="card result-card pf-summary is-${tone(t.plKrw)}">
             <p class="result-label">총 평가금액</p>
@@ -239,13 +246,13 @@ export function summaryHtml(ev, { time, loading, error }) {
             <span class="rate-pill">${signedKrw(t.plKrw)} (${pct(t.rate)})</span>
             <ul class="rows rows-tight pf-sum-rows">
                 <li><span>매입금액</span><span>${krw(t.costKrw)}</span></li>
-                <li><span>평가손익</span><span class="tone-${tone(t.plKrw)}">${signedKrw(t.plKrw)}</span></li>
+                <li><span>평가손익</span><span class="tone-${tone(t.plKrw)}">${signedKrw(t.plKrw)}</span></li>${split}
                 ${t.usCount ? `<li class="sub"><span>그중 환차익 (미국)</span><span class="tone-${tone(t.fxPl)}">${signedKrw(t.fxPl)}</span></li>` : ''}
                 <li><span>오늘 변동</span><span class="tone-${tone(t.todayKrw)}">${signedKrw(t.todayKrw)} (${pct(t.todayRate)})</span></li>
             </ul>
-            <p class="st-time">${parts}${status ? ` · ${status}` : ''}${t.noQuote ? ` · 시세 없는 ${t.noQuote}종목은 평단으로 계산` : ''}${
+            <p class="st-time">${parts}${status ? ` · ${status}` : ''}${t.noQuote ? ` · 시세 없는 ${t.noQuote}개는 ${t.assetCount ? '매입가로' : '평단으로'} 계산` : ''}${
                 error ? ` · <button type="button" class="mk-stale" data-retry data-needs-net>${escapeHtml(error)} ↻</button>` : ''}</p>
-            <p class="pf-foot-note">수수료·세금을 빼기 전 금액이에요. 미국 종목은 기준 환율로 원화로 바꿔 합쳤어요.</p>
+            <p class="pf-foot-note">수수료·세금을 빼기 전 금액이에요${t.assetCount ? ' (예금·적금은 이자 세금을 뺀 금액)' : ''}. 미국 종목은 기준 환율로 원화로 바꿔 합쳤어요.</p>
         </section>`;
 }
 
@@ -254,17 +261,26 @@ export function summaryHtml(ev, { time, loading, error }) {
 const CHART_TABS = [['weight', '비중'], ['pl', '손익']];
 const WEIGHT_BY = [['stock', '종목별'], ['market', '국내·미국'], ['sector', '섹터별']];
 
+/** 주식 외 자산을 종류별로 묶기 (예금·적금, 금, 코인, 펀드…) */
+function assetGroups(assets) {
+    const m = new Map();
+    for (const r of assets) m.set(r.group, (m.get(r.group) ?? 0) + r.valueKrw);
+    return [...m].map(([label, value]) => ({ label, value }));
+}
+
 /**
- * @param {{ tab, by, sectorOf: (h) => { label: string | null }, sectorStatus: string }} opt
+ * @param {{ tab, by, sectorOf: (h) => { label: string | null }, sectorStatus: string, assets?: Array }} opt
  *   sectorOf: sector.js (섹터를 아직 모르면 label null), sectorStatus: 트레이딩뷰 받기 상태 ('loading' | 'ok' | 'error')
+ *   assets: 주식 외 자산 평가 줄 (assets.js evalAsset) — 비중·손익에 함께 넣어요. ev.total은 그걸 더한 합계예요.
  */
-export function chartHtml(ev, { tab, by, sectorOf, sectorStatus }) {
+export function chartHtml(ev, { tab, by, sectorOf, sectorStatus, assets = [] }) {
     const tabs = (list, cur, attr) => list.map(([k, label]) =>
         `<button type="button" role="tab" aria-selected="${k === cur}" ${attr}="${k}">${label}</button>`).join('');
     let body;
     if (tab === 'pl') {
-        const items = [...ev.rows].sort((a, b) => b.plKrw - a.plKrw).map(r => ({ label: r.h.name, value: r.plKrw, rate: r.rate }));
-        body = barsHtml(items, signedKrw) + '<p class="mk-note">원화 기준 평가손익이에요 (미국 종목은 환차익 포함).</p>';
+        const items = [...ev.rows.map(r => ({ label: r.h.name, value: r.plKrw, rate: r.rate })),
+            ...assets.map(r => ({ label: r.a.name, value: r.plKrw, rate: r.rate }))].sort((a, b) => b.value - a.value);
+        body = barsHtml(items, signedKrw) + `<p class="mk-note">원화 기준 평가손익이에요 (미국 종목은 환차익 포함${assets.length ? ', 예금·적금은 세후 이자' : ''}).</p>`;
     } else {
         const t = ev.total;
         let parts;
@@ -281,7 +297,7 @@ export function chartHtml(ev, { tab, by, sectorOf, sectorStatus }) {
                 g.names.push(r.h.name);
                 groups.set(label, g);
             }
-            parts = slices([...groups.values()]);
+            parts = slices([...groups.values(), ...assetGroups(assets)]);
             note = unknown
                 ? (sectorStatus === 'error'
                     ? `<p class="pf-whatif-msg">${unknown}종목의 섹터를 받지 못했어요 <button type="button" class="mini-btn" data-perf-retry data-needs-net>다시 시도</button></p>`
@@ -290,8 +306,8 @@ export function chartHtml(ev, { tab, by, sectorOf, sectorStatus }) {
             note += '<p class="mk-note">트레이딩뷰 섹터 분류예요 (증권사 앱의 분류와 조금 달라요). ETF는 안에 담긴 종목을 볼 수 없어서 ETF 종류별로 묶었어요. 종목을 펼쳐서 섹터를 직접 바꿀 수 있어요.</p>';
         } else {
             parts = by === 'market'
-                ? slices([{ label: '국내', value: t.krValue }, { label: '미국', value: t.usValue }])
-                : slices(ev.rows.map(r => ({ label: r.h.name, value: r.valueKrw })));
+                ? slices([{ label: '국내 주식', value: t.krValue }, { label: '미국 주식', value: t.usValue }, ...assetGroups(assets)], 8)
+                : slices([...ev.rows.map(r => ({ label: r.h.name, value: r.valueKrw })), ...assets.map(r => ({ label: r.a.name, value: r.valueKrw }))]);
         }
         const top = parts[0];
         body = parts.length ? donutHtml(parts, {
@@ -299,7 +315,8 @@ export function chartHtml(ev, { tab, by, sectorOf, sectorStatus }) {
             sub: top ? escapeHtml(top.label) : '',
             fmt: shortKrw,
         }) : '';
-        body = `<div class="segmented small pf-by" role="tablist" aria-label="비중 나누기">${tabs(WEIGHT_BY, by, 'data-by')}</div>${body}${note}`;
+        const byTabs = assets.length ? WEIGHT_BY.map(([k, label]) => [k, k === 'market' ? '자산 종류' : k === 'stock' ? '하나씩' : label]) : WEIGHT_BY;
+        body = `<div class="segmented small pf-by" role="tablist" aria-label="비중 나누기">${tabs(byTabs, by, 'data-by')}</div>${body}${note}`;
     }
     return `
         <section class="card pf-chart">
@@ -326,10 +343,12 @@ export function listHtml(ev, { rows, sort, openId, fx, etfOf, etfRate, detailBod
                 ${foldTitle('list', `보유 종목 <span class="card-title-note">${rows.length}개</span>`)}
                 <button type="button" class="mini-btn pf-add-open" data-add-open aria-expanded="${addOpen}">${addOpen ? '담기 닫기' : '+ 담기'}</button>
             </div>
+            ${rows.length ? `
             <div class="pf-sort pf-list-sort" role="group" aria-label="정렬">
                 ${SORTS.map(([k, label]) => `<button type="button" data-sort="${k}" aria-pressed="${k === sort}">${label}</button>`).join('')}
             </div>
-            <ul class="pf-items">${rows.map(r => itemHtml(r, r.h.id === openId, fx, etfOf, etfRate, detailBody, sectorOf)).join('')}</ul>
+            <ul class="pf-items">${rows.map(r => itemHtml(r, r.h.id === openId, fx, etfOf, etfRate, detailBody, sectorOf)).join('')}</ul>`
+            : '<p class="pf-asset-empty">아직 담은 주식이 없어요. [+ 담기]로 국내·미국 종목을 담아요.</p>'}
         </section>`;
 }
 
@@ -430,6 +449,7 @@ export const emptyHtml = () => `
         <p class="pf-empty-icon" aria-hidden="true">📊</p>
         <p><b>아직 담은 종목이 없어요.</b></p>
         <p>아래 [종목 담기]에서 국내·미국 종목을 검색해서 평단가와 수량을 넣으면 담겨요.<br>국내와 미국 종목을 한 포트폴리오에 함께 담을 수 있어요.</p>
+        <p>펀드·CMA·채권·금·코인·예금·적금은 [주식 외 자산]에 담아요.</p>
         <p class="pf-empty-sub">다른 기기에서 쓰던 포트폴리오는 맨 아래 [백업 · 옮기기]에서 불러와요.</p>
     </section>`;
 

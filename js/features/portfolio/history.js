@@ -30,14 +30,19 @@ function addMonths(d, n) { const x = new Date(d); x.setMonth(x.getMonth() + n); 
 export const todayIso = () => iso(new Date());
 
 /**
- * 그날 기록 한 줄 (시세가 없는 종목이 있으면 null → 남기지 않아요)
+ * 그날 기록 한 줄 (시세가 없는 종목·자산이 있으면 null → 남기지 않아요)
  * @param {object} ev - calc.evaluate 결과
  * @param {number} fx - 기준 환율
+ * @param {object} [av] - 주식 외 자산 (assets.js evaluateAssets 결과). 있으면 v·c에 더하고 o(주식 외 평가금액)로도 남겨요
  */
-export function snapshotOf(ev, fx, d = todayIso()) {
-    if (!ev.rows.length || ev.total.noQuote > 0) return null;
+export function snapshotOf(ev, fx, d = todayIso(), av = null) {
+    const n = ev.rows.length + (av?.rows.length ?? 0);
+    if (!n || ev.total.noQuote > 0 || av?.total.noQuote > 0) return null;
     const t = ev.total;
-    return { d, v: Math.round(t.valueKrw), c: Math.round(t.costKrw), kr: Math.round(t.krValue), us: Math.round(t.usValue), fx };
+    const o = av?.rows.length ? av.total : null;
+    const snap = { d, v: Math.round(t.valueKrw + (o?.valueKrw ?? 0)), c: Math.round(t.costKrw + (o?.costKrw ?? 0)), kr: Math.round(t.krValue), us: Math.round(t.usValue), fx };
+    if (o) snap.o = Math.round(o.valueKrw);
+    return snap;
 }
 
 /** 범위: [키, 글자, 며칠] */
