@@ -1460,7 +1460,7 @@ body[data-typing] .toast.show { transform: translate(-50%, 0); }
 .mk-slot[data-slot="fx"] { order: 3; }
 .mk-slot[data-slot="rates"] { order: 4; }
 .mk-slot[data-slot="coin"] { order: 5; }
-/* 휴대폰: 고른 탭의 카드만 (넓은 화면은 아래 @container에서 전부) */
+/* 고른 탭의 카드만 (휴대폰·넓은 화면 모두) */
 .mk-grid .mk-slot { display: none; }
 .mk-grid[data-tab="kr"] [data-slot="kr"],
 .mk-grid[data-tab="fut"] [data-slot="fut"],
@@ -1469,7 +1469,7 @@ body[data-typing] .toast.show { transform: translate(-50%, 0); }
 .mk-grid[data-tab="coin"] [data-slot="coin"] { display: block; }
 .mk-grid { scroll-margin-top: 112px; }
 
-/* 주요 지표 6칸 (휴대폰만) */
+/* 주요 지표 6칸 (넓은 화면은 한 줄) */
 .mk-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 4px; }
 .mk-tile {
     display: flex;
@@ -1506,18 +1506,10 @@ body[data-typing] .toast.show { transform: translate(-50%, 0); }
 .mk-tabs-inner::-webkit-scrollbar { display: none; }
 .mk-tabs .pf-nav-chip[aria-selected="true"] { border-color: var(--primary); background: var(--primary); color: #fff; }
 
-/* 넓을 때: 왼쪽 열(국내 증시·환율·금/비트코인) + 오른쪽 열(해외 선물·금리), 요약·탭 없이 전부 */
+/* 넓을 때도 요약 + 탭 (한 번에 한 묶음만 — 전부 펼치면 너무 길어서). 요약은 6칸 한 줄, 카드는 가운데 한 줄 */
 @container (min-width: 760px) {
-    .mk-grid .mk-slot { display: block; }
-    .mk-page [data-slot="tiles"], .mk-tabs-slot { display: none; }
-    .mk-page { max-width: 920px; }
-    .mk-grid {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 0 20px;
-        align-items: start;
-    }
-    .mk-col { display: block; min-width: 0; }
+    .mk-page { max-width: 720px; margin: 0 auto; }
+    .mk-tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 }
 
 /* ---------- 종목 검색 (core/stock-search.js) ---------- */
@@ -1702,7 +1694,7 @@ body[data-typing] .toast.show { transform: translate(-50%, 0); }
 .fin-table { margin-top: 10px; }
 .st-fin .st-rows li span:first-child { min-width: 0; }
 
-/* 휴대폰 탭: 종목을 고르면 고른 탭(data-tab)의 칸(data-of)만 보여요. "all"(계산기로 이어서·포트폴리오)은 늘 */
+/* 탭: 종목을 고르면 고른 탭(data-tab)의 칸(data-of)만 보여요. "all"(계산기로 이어서·포트폴리오)은 늘 */
 .st-page.has-stock .st-slot[data-of]:not([data-of="all"]) { display: none; }
 .st-page.has-stock[data-tab="price"] .st-slot[data-of="price"],
 .st-page.has-stock[data-tab="chart"] .st-slot[data-of="chart"],
@@ -1731,14 +1723,9 @@ body[data-typing] .toast.show { transform: translate(-50%, 0); }
 /* 미국 종목 시세 카드 안의 기준 환율 줄 */
 .st-fx { margin: 14px 0 0; }
 
-/* 넓을 때: 왼쪽(가격·가치) + 오른쪽(차트·계산기로), 탭 없이 전부 */
+/* 넓을 때도 고정 머리 + 탭 (한 번에 한 묶음만). 카드는 가운데 한 줄 */
 @container (min-width: 760px) {
-    .st-page.has-stock .st-slot[data-of]:not([data-of="all"]) { display: block; }
-    .st-tabs-slot { display: none; }
-    .st-page { max-width: 920px; }
-    .st-search { max-width: calc(50% - 10px); }
-    .st-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; align-items: start; }
-    .st-col { min-width: 0; }
+    .st-page { max-width: 720px; margin: 0 auto; }
 }
 
 /* ---------- 키보드로 이동할 때만 포커스 테두리 표시 ---------- */
