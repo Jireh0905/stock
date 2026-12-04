@@ -53,7 +53,9 @@ import { downloadBackup, readBackup, readBackupText, copyBackup } from './backup
 import { snapshotOf, inRange, whatIf, PERIODS, MODES, RANGES } from './history.js';
 import { historyHtml } from './history-view.js';
 import { loadPerf, perfFor, tickerOf, BENCH, loadBackfill } from './perf-data.js';
-import { stockEvents, earliestOf, backfillHistory } from './backfill.js';
+import { stockEvents, earliestOf, backfillHistory, anchorDates } from './backfill.js';
+import { hasRelay } from '../../core/price-relay.js';
+import { ensureMany } from '../../core/price-history.js';
 import { dividendsOf } from './dividend.js';
 import { dividendHtml } from './dividend-view.js';
 import { sectorOf } from './sector.js';
@@ -67,6 +69,8 @@ const AUTO_REFRESH_MS = 30 * 1000;
 /** 매매 기록 종류 이름 */
 const SIDE_NAMES = { buy: '매수', sell: '매도', edit: '고침' };
 const UNDO_MS = 6000;
+/** 날짜별 종가를 마지막으로 이어 받은 날 (하루 한 번만) */
+export const SYNC_KEY = 'stockTools.priceSync';
 
 /** 시세 받기 상태 (모듈 변수라 다른 화면에 다녀와도 남아요) */
 const live = { loading: false, error: '', time: 0 };
@@ -619,33 +623,53 @@ export default {
         let fill = {};
 
         /**
-         * 거래 내역으로 자산 추이 과거 채우기 (첫 실제 기록보다 앞선 날만, 추정 기록으로)
-         * @param {boolean} auto - 거래 내역을 담은 뒤 저절로 (채울 날이 없으면 조용히)
+         * 거래 내역으로 자산 추이 채우기 (추정 기록)
+         *   날짜별 종가를 받을 수 있으면(중계 서버): 종목마다 첫 거래일부터 받아 기기에 저장(이미 받은 기간은 건너뛰어요)하고,
+         *     그날 실제 종가로 앱을 쓰기 전 날 + 앱을 안 연 빈 날까지 채워요.
+         *   못 받으면: 첫 실제 기록보다 앞선 날만 기준점 추정으로 채워요.
+         * @param {boolean} auto - 저절로 (채울 날이 없으면 조용히)
+         * @param {boolean} quiet - 하루 한 번 이어 받기 (알림·기간 바꾸기 없이)
          */
-        async function fillHistory(auto = false) {
+        async function fillHistory(auto = false, quiet = false) {
             if (fill.status === 'loading') return;
             const stocks = stockEvents(store.getTrades(), store.getHoldings());
             const assets = store.getAssets();
             const from = earliestOf(stocks, assets);
             const firstReal = store.getHistory().find(x => !x.est)?.d ?? today();
-            if (!from || from >= firstReal) {
+            const relay = hasRelay() && isOnline() && stocks.size > 0;
+            if (!from || (!relay && from >= firstReal)) {
                 if (!auto) { fill = { status: 'ok', note: `실제 기록(${firstReal})보다 앞선 매매 기록이 없어서 채울 날이 없어요.` }; draw(); }
                 return;
             }
             fill = { status: 'loading', note: '' };
             draw();
             try {
+                // ① 날짜별 종가 (기기에 저장, 모자란 기간만 받아요) — 5년 전보다 앞은 안 받아요
+                let daily = new Map(), failed = [];
+                if (relay) {
+                    const far = anchorDates(today()).at(-1)[1];
+                    const list = [...stocks.values()].map(s => ({ s: { kind: s.kind, code: s.code, exchange: s.exchange, name: s.name }, from: s.recs[0].date < far ? far : s.recs[0].date }));
+                    ({ series: daily, failed } = await ensureMany(list, today(), (n, total) => {
+                        fill = { status: 'loading', note: `날짜별 시세 받는 중 (${n}/${total}종목)` };
+                        draw();
+                    }));
+                }
+                // ② 날짜별 종가가 있으면 어제까지 빈 날도, 없으면 첫 실제 기록 전까지만
+                const before = daily.size ? today() : firstReal;
                 const { perf, fxRows } = await loadBackfill([...stocks.values()], from);
-                const res = backfillHistory({ stocks, assets, perf, fxRows, quotes: store.getQuotes(), fxNow: getFx(), today: today(), before: firstReal });
+                const res = backfillHistory({ stocks, assets, perf, fxRows, quotes: store.getQuotes(), fxNow: getFx(), today: today(), before, daily });
+                const before0 = store.getHistory().filter(x => x.est).length;
                 const n = store.setEstHistory(res.entries);
-                const notes = [n ? `${res.entries[0]?.d ?? from}부터 ${n}일을 추정해서 채웠어요.` : '채울 날이 없었어요.'];
+                const closeDays = store.getHistory().filter(x => x.est && x.px === 'c').length;
+                const notes = [n ? `${res.entries[0]?.d ?? from}부터 ${n}일을 채웠어요${closeDays ? ` (그중 실제 종가 ${closeDays}일)` : ''}.` : '채울 날이 없었어요.'];
                 if (res.cut) notes.push('5년보다 앞선 매매 기록은 5년 전 날부터 채웠어요.');
+                if (failed.length) notes.push(`날짜별 시세를 못 받은 종목(기준점 추정): ${failed.join(', ')}.`);
                 if (res.noPrice.length) notes.push(`시세를 못 찾아서 뺀 종목: ${res.noPrice.join(', ')}.`);
                 fill = { status: 'ok', note: notes.join(' ') };
-                if (n) {
-                    showToast(`자산 추이에 과거 ${n}일을 채웠어요`);
+                if (n && !quiet) {
+                    showToast(`자산 추이에 ${n}일을 채웠어요`);
                     if (ui.histRange !== 'all') { ui.histRange = 'all'; remember(); }
-                }
+                } else if (quiet && n === before0) fill = {};   // 하루 한 번 이어 받기: 바뀐 게 없으면 글자도 안 남겨요
             } catch (err) {
                 console.warn('[포트폴리오] 과거 채우기:', err);
                 fill = { status: 'error', note: `과거 시세를 받지 못했어요 (${err?.message ?? err}). 잠시 뒤 다시 눌러 주세요.` };
@@ -738,9 +762,11 @@ export default {
             if (assetAdded) requestPersist();
             const done = [added ? `${added}종목을 담았어요` : '', replaced ? `${replaced}종목을 바꿨어요` : '',
                 assetAdded ? `주식 외 ${assetAdded}개를 담았어요` : '', assetReplaced ? `주식 외 ${assetReplaced}개를 바꿨어요` : ''].filter(Boolean).join(' · ');
+            const pastBuy = added && paste.date < today();   // closePaste가 날짜 칸을 오늘로 되돌리기 전에
             showToast(done || '바뀐 종목이 없어요');
             closePaste();
             if (otherVals.length) recordToday();
+            if (pastBuy && isOnline()) fillHistory(true);   // 과거 매수일로 담았으면 그날부터 자산 추이도
         }
 
         /** 나눠 산 평균 환율 칸 [글자 붙여넣기]: 거래 내역 글자 → 구매 건 줄 */
@@ -1445,6 +1471,7 @@ export default {
             live.time = 0;
             showToast(`백업을 불러왔어요 · ${b.holdings}종목`);
             load();
+            if (isOnline()) fillHistory(true, true);   // 다른 기기 백업이면 이 기기에는 날짜별 시세가 없어서 빈 날을 채워요
         }
 
         function add() {
@@ -1909,7 +1936,7 @@ export default {
             if (t('[data-hist-clear-est]')) {
                 const n = store.clearEstHistory();
                 fill = {};
-                showToast(`추정 기록 ${n}일을 지웠어요`);
+                showToast(`거래 내역으로 채운 기록 ${n}일을 지웠어요`);
                 return draw();
             }
             const ly = t('[data-log-year]');
@@ -2022,6 +2049,19 @@ export default {
         if (store.getHoldings().some(h => h.kind === 'us') || store.getAssets().some(a => a.type === 'gold' || (a.type === 'value' && a.cur === 'usd'))) autoFx();
         if (Date.now() - live.time > AUTO_REFRESH_MS) load();
         else draw();
+
+        // 하루 한 번: 날짜별 종가 이어 받기 → 앱을 안 연 날 채우기 (중계 서버가 있을 때, 시세 받기가 먼저 끝나게 조금 뒤에)
+        if (hasRelay() && store.getTrades().some(x => x.side === 'buy' || x.side === 'sell')) {
+            let last = null;
+            try { last = localStorage.getItem(SYNC_KEY); } catch { /* 막혀 있으면 매번 */ }
+            if (last !== today()) {
+                setTimeout(() => {
+                    if (!view.isConnected || !isOnline()) return;
+                    try { localStorage.setItem(SYNC_KEY, today()); } catch { /* 막혀 있으면 매번 */ }
+                    fillHistory(true, true);
+                }, 3000);
+            }
+        }
 
         // 종목 정보에서 "포트폴리오에 담기 / 보기"로 왔으면: 담기 칸을 열거나, 담긴 종목을 펼쳐요
         const incoming = ctx.received?.payload?.stock;

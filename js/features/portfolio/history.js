@@ -59,10 +59,13 @@ export function inRange(history, range) {
 /** 차트 종류: [키, 글자] */
 export const MODES = [['value', '평가금액'], ['pl', '손익'], ['rate', '수익률']];
 
-/** 차트 점: 평가금액이면 { d, y: 평가금액, y2: 매입금액 }, 손익이면 y = 평가 − 매입, 수익률이면 y = % (est: 거래 내역으로 채운 추정) */
+/**
+ * 차트 점: 평가금액이면 { d, y: 평가금액, y2: 매입금액 }, 손익이면 y = 평가 − 매입, 수익률이면 y = %
+ * est: 기준점을 이은 추정 (잔 점선). 실제 종가로 채운 날(px: 'c')은 실선으로 그려요.
+ */
 export function pointsOf(rows, mode) {
     return rows.map(x => {
-        const est = !!x.est;
+        const est = !!x.est && x.px !== 'c';
         if (mode === 'pl') return { d: x.d, y: x.v - x.c, est };
         if (mode === 'rate') return { d: x.d, y: x.c ? (x.v / x.c - 1) * 100 : 0, est };
         return { d: x.d, y: x.v, y2: x.c, est };
@@ -80,6 +83,8 @@ export function statsOf(rows) {
     const a = rows[0], b = rows.at(-1);
     return {
         first: a, last: b, hi, lo, days: rows.length, est: rows.filter(x => x.est).length,
+        closeEst: rows.filter(x => x.est && x.px === 'c').length,   // 실제 종가로 채운 날
+        guessEst: rows.filter(x => x.est && x.px !== 'c').length,   // 기준점 추정이 섞인 날
         valueChange: b.v - a.v,                       // 평가금액 변화 (추가 매수·매도 포함)
         plChange: (b.v - b.c) - (a.v - a.c),          // 그중 손익 변화 (시세로 생긴 변화)
         costChange: b.c - a.c,                        // 넣고 뺀 돈 (매입금액 변화)

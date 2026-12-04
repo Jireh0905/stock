@@ -9,11 +9,15 @@
  *                  그때 가격 = 지금 가격 ÷ (1 + 그 기간 수익률)  — 트레이딩뷰 기간 수익률 (배당 빼고)
  *                  거래한 날은 그 종목의 실제 거래 가격
  *   기준점 사이: 비율로 이어요 (로그 보간) — 그 사이 오르내림은 안 보여요
+ *   ★ 날짜별 종가(중계 서버 → 네이버, core/price-history.js에 저장)가 있는 종목은 기준점 대신 그날 실제 종가를 써요.
+ *     휴장일은 그 전 거래일 종가. 이때는 앱을 안 연 날(실제 기록 사이 빈 날)도 채워요.
+ *     점: 최근 1년은 거래일마다, 그보다 전은 주마다 마지막 거래일 (자산 추이 크기를 줄이려고)
  *   미국 종목: 그날 유럽중앙은행 기준환율
  *   예금·적금: 가입일부터 그날 이자까지 정확히 / 펀드·금·코인 등: 담은 날부터 지금 값으로
  *   매매 기록이 없는 보유 종목: 담은 날부터 지금 수량·평단으로
  *
- * 추정 기록은 실제 기록(앱을 연 날)보다 앞선 날만 만들어요. 같은 날 실제 기록이 있으면 실제가 이겨요.
+ * 같은 날 실제 기록(앱을 연 날)이 있으면 실제가 이겨요 (portfolio-store setEstHistory).
+ * 기록 한 줄의 px: 'c' = 그날 들고 있던 종목을 모두 실제 종가로 계산 / 없으면 기준점 추정이 섞였어요.
  */
 import { afterBuy } from './trade.js';
 import { evalAsset } from './assets.js';
@@ -114,14 +118,28 @@ export function priceAt(knots, d) {
     return knots.at(-1).p;
 }
 
+/** 날짜별 종가에서 그날(휴장일이면 그 전 거래일) 종가 */
+export function closeOn(rows, d) {
+    let lo = 0, hi = rows.length - 1, found = -1;
+    while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (rows[mid][0] <= d) { found = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    return found >= 0 ? rows[found][1] : rows[0]?.[1] ?? null;
+}
+
+/** 주 번호 (월요일 시작): 같은 주끼리 묶으려고 */
+const weekOf = (d) => Math.floor((ms(d) / 864e5 + 3) / 7);
+
 /**
  * 추정 기록 만들기
- * @param {{ stocks: Map, assets: Array, perf: Map<string, object>, fxRows: Array|null, quotes: object, fxNow: number, today: string, before: string }} o
- *   perf: 종목 키('kr:005930') → { close, 'Perf.W', ... } · before: 이 날 전까지만 (첫 실제 기록 날 또는 오늘)
- * @returns {{ entries: Array, from: string|null, cut: boolean, noPrice: string[] }}
+ * @param {{ stocks: Map, assets: Array, perf: Map<string, object>, fxRows: Array|null, quotes: object, fxNow: number, today: string, before: string, daily?: Map<string, Array> }} o
+ *   perf: 종목 키('kr:005930') → { close, 'Perf.W', ... } · before: 이 날 전까지만 (날짜별 종가가 있으면 오늘, 없으면 첫 실제 기록 날)
+ *   daily: 종목 키 → 날짜별 종가 [['2021-01-04', 83000], ...]
+ * @returns {{ entries: Array, from: string|null, cut: boolean, noPrice: string[], closeDays: number }}
  *   cut: 5년보다 앞선 기록이 있어서 5년 전부터 채웠어요 · noPrice: 가격을 못 구한 종목 이름 (빼고 계산)
  */
-export function backfillHistory({ stocks, assets, perf, fxRows, quotes, fxNow, today, before }) {
+export function backfillHistory({ stocks, assets, perf, fxRows, quotes, fxNow, today, before, daily = new Map() }) {
     const res = { entries: [], from: null, cut: false, noPrice: [] };
     let from = earliestOf(stocks, assets);
     if (!from) return res;
@@ -133,22 +151,30 @@ export function backfillHistory({ stocks, assets, perf, fxRows, quotes, fxNow, t
 
     const items = [];
     for (const s of stocks.values()) {
-        const knots = knotsOf(s, perf.get(s.key), today);
-        if (!knots.length) { res.noPrice.push(s.name); continue; }
-        items.push({ s, knots, us: s.kind === 'us', h: { kind: s.kind, qty: 0, avg: 0, buyFx: null }, next: 0 });
+        const rows = daily.get(s.key);
+        const knots = rows?.length ? null : knotsOf(s, perf.get(s.key), today);
+        if (!rows?.length && !knots.length) { res.noPrice.push(s.name); continue; }
+        items.push({ s, rows, knots, us: s.kind === 'us', h: { kind: s.kind, qty: 0, avg: 0, buyFx: null }, next: 0 });
     }
+    const anyEst = items.some(it => !it.rows);
 
-    // 점을 찍을 날: 기준점, 거래한 날과 그 전날 (매입금액이 계단처럼 바뀌게), 자산이 들어온 날과 그 전날
-    const days = new Set(anchors.map(a => a[1]));
+    // 점을 찍을 날: 기준점(추정 종목이 있을 때), 거래한 날과 그 전날 (매입금액이 계단처럼 바뀌게), 자산이 들어온 날과 그 전날
+    const days = new Set(anyEst ? anchors.map(a => a[1]) : []);
     for (const it of items) for (const r of it.s.recs) { days.add(r.date); days.add(addDays(r.date, -1)); }
     for (const a of assets) { const d = assetStart(a); if (d) { days.add(d); days.add(addDays(d, -1)); } }
     days.add(from);
+    // 날짜별 종가가 있으면 거래일마다 (1년보다 전은 주마다 마지막 거래일)
+    const yearAgo = addDays(today, -366);
+    const trading = [...new Set(items.filter(it => it.rows).flatMap(it => it.rows.map(r => r[0])))].filter(d => d >= from && d < before).sort();
+    trading.forEach((d, i) => {
+        if (d >= yearAgo || i === trading.length - 1 || weekOf(trading[i + 1]) !== weekOf(d)) days.add(d);
+    });
     const dates = [...days].filter(d => d >= from && d < before).sort();
     const fxAt = (d) => (fxRows?.length ? rateOn(fxRows, d) : fxNow) || fxNow;
 
     for (const d of dates) {
         const fx = fxAt(d);
-        let kr = 0, us = 0, cost = 0;
+        let kr = 0, us = 0, cost = 0, mixed = false;
         for (const it of items) {
             // 그날까지의 매매 기록을 이어서 적용
             while (it.next < it.s.recs.length && it.s.recs[it.next].date <= d) {
@@ -162,7 +188,8 @@ export function backfillHistory({ stocks, assets, perf, fxRows, quotes, fxNow, t
             }
             const h = it.h;
             if (!(h.qty > 0)) continue;
-            const p = priceAt(it.knots, d);
+            if (!it.rows) mixed = true;
+            const p = it.rows ? closeOn(it.rows, d) : priceAt(it.knots, d);
             if (it.us) {
                 us += p * h.qty * fx;
                 cost += h.avg * h.qty * (h.buyFx > 0 ? h.buyFx : fx);
@@ -180,6 +207,7 @@ export function backfillHistory({ stocks, assets, perf, fxRows, quotes, fxNow, t
         }
         const e = { d, v: Math.round(kr + us + ov), c: Math.round(cost + oc), kr: Math.round(kr), us: Math.round(us), fx, est: true };
         if (hasO) e.o = Math.round(ov);
+        if (!mixed) e.px = 'c';
         res.entries.push(e);
     }
     // 아무것도 없던 앞쪽 날은 빼요

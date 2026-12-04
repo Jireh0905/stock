@@ -1,0 +1,141 @@
+/**
+ * price-history.js — 받은 날짜별 종가를 이 기기에 저장 (IndexedDB)
+ *
+ * 한 번 받은 기간은 다시 받지 않고, 모자란 앞쪽(더 오래된 날)·뒤쪽(새로 생긴 날)만 받아서 붙여요.
+ * MFC로 치면 처음에 한 번 받아 로컬 캐시 파일로 두고, 다음부터는 마지막 날짜 이후만 덧붙이는 방식이에요.
+ *
+ * 포트폴리오(localStorage, 약 5MB)와 따로 IndexedDB에 둬요 → 시세가 늘어도 포트폴리오 저장이 실패하지 않아요.
+ * 백업 파일에는 넣지 않아요 (다시 받을 수 있어서). 기기 저장 데이터 삭제 때 함께 지워요 (clearPrices).
+ *
+ * 저장 모양 (종목마다 한 줄): { key: 'kr:005930', rows: [['2021-01-04', 83000], ...], from, to, at, code, missing? }
+ *   from·to: 받아 본 기간 (휴장일·상장 전이라 값이 없어도 받아 본 기간이에요) · at: 마지막으로 받은 시각
+ *   missing: 중계가 종목을 못 찾았어요 → 7일 동안 다시 묻지 않아요
+ * 오늘 값은 장중에 바뀌어서 저장하지 않아요 (어제까지).
+ */
+import { fetchDaily } from './price-relay.js';
+
+const DB_NAME = 'jireh-prices';
+const STORE = 'series';
+const RETRY_MISSING = 7 * 864e5;
+const RECHECK = 6 * 3600e3;   // 뒤쪽(새 날)은 6시간에 한 번만 물어봐요
+
+let dbPromise = null;
+
+/** DB 열기 (한 번만) */
+function openDb() {
+    if (!('indexedDB' in globalThis)) return Promise.reject(new Error('이 브라우저는 IndexedDB를 못 써요'));
+    dbPromise ??= new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: 'key' });
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => { dbPromise = null; reject(req.error); };
+    });
+    return dbPromise;
+}
+
+/** 요청 하나를 약속(Promise)으로 */
+async function run(mode, fn) {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, mode);
+        const req = fn(tx.objectStore(STORE));
+        tx.oncomplete = () => resolve(req?.result);
+        tx.onerror = () => reject(tx.error);
+    });
+}
+
+/** 저장한 종목 시세 (없으면 undefined) */
+export const getSeries = (key) => run('readonly', st => st.get(key));
+const putSeries = (rec) => run('readwrite', st => st.put(rec));
+
+/** 기기에 저장한 시세 모두 지우기 */
+export async function clearPrices() {
+    try {
+        const db = await dbPromise?.catch(() => null);
+        db?.close();
+    } catch { /* 닫기 실패는 무시 */ }
+    dbPromise = null;
+    await new Promise((resolve) => {
+        const req = indexedDB.deleteDatabase(DB_NAME);
+        req.onsuccess = req.onerror = req.onblocked = () => resolve();
+    });
+}
+
+const addDays = (s, n) => new Date(Date.parse(`${s}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+
+/** 날짜 순서로 합치기 (같은 날은 새 값) */
+function merge(a, b) {
+    const m = new Map(a);
+    for (const [d, v] of b) m.set(d, v);
+    return [...m].sort((x, y) => x[0].localeCompare(y[0]));
+}
+
+/**
+ * 종목 시세를 from부터 어제까지 갖춰 두기 (모자란 기간만 받아요)
+ * @param {{ kind, code, exchange? }} s
+ * @param {string} from - 'YYYY-MM-DD'
+ * @param {string} today - 'YYYY-MM-DD' (내 기기 날짜)
+ * @returns {Promise<{ rows: Array<[string, number]>, fetched: boolean } | null>} 못 받았으면 null (저장한 것도 없을 때)
+ */
+export async function ensureSeries(s, from, today) {
+    const key = `${s.kind}:${s.code}`;
+    const end = addDays(today, -1);
+    let rec = await getSeries(key).catch(() => undefined);
+    if (rec?.missing && Date.now() - rec.at < RETRY_MISSING) return null;
+    if (rec?.missing) rec = undefined;
+    const asks = [];
+    if (!rec) asks.push([from, end]);
+    else {
+        if (from < rec.from) asks.push([from, addDays(rec.from, -1)]);
+        if (rec.to < end && Date.now() - rec.at > RECHECK) asks.push([addDays(rec.to, 1), end]);
+    }
+    if (!asks.length) return { rows: rec.rows, fetched: false };
+    let rows = rec?.rows ?? [];
+    let code = rec?.code ?? null;
+    let range = rec ? [rec.from, rec.to] : [from, end];
+    for (const [a, b] of asks) {
+        if (a > b) continue;
+        const res = await fetchDaily(s, a, b);
+        if (res.code) code = res.code;
+        rows = merge(rows, res.rows.filter(r => r[0] <= end));
+        range = [a < range[0] ? a : range[0], b > range[1] ? b : range[1]];
+    }
+    if (!rows.length && !code) {
+        await putSeries({ key, rows: [], from, to: end, at: Date.now(), code: null, missing: true });
+        return null;
+    }
+    await putSeries({ key, rows, from: range[0], to: range[1], at: Date.now(), code });
+    return { rows, fetched: true };
+}
+
+/**
+ * 여러 종목 갖춰 두기 (2개씩 동시에, 하나가 실패해도 나머지는 계속)
+ * @param {Array<{ s, from }>} list
+ * @param {(done: number, total: number) => void} onProgress
+ * @returns {Promise<{ series: Map<string, Array>, failed: string[] }>} series: 'kr:005930' → rows
+ */
+export async function ensureMany(list, today, onProgress = () => {}) {
+    const series = new Map();
+    const failed = [];
+    let done = 0;
+    const queue = [...list];
+    const worker = async () => {
+        while (queue.length) {
+            const { s, from } = queue.shift();
+            try {
+                const r = await ensureSeries(s, from, today);
+                if (r?.rows.length) series.set(`${s.kind}:${s.code}`, r.rows);
+                else if (!r) failed.push(s.name ?? s.code);
+            } catch (err) {
+                console.warn('[날짜별 시세]', s.code, err);
+                // 받기는 실패해도 저장해 둔 것이 있으면 써요
+                const rec = await getSeries(`${s.kind}:${s.code}`).catch(() => undefined);
+                if (rec?.rows?.length) series.set(`${s.kind}:${s.code}`, rec.rows);
+                else failed.push(s.name ?? s.code);
+            }
+            onProgress(++done, list.length);
+        }
+    };
+    await Promise.all([worker(), worker()]);
+    return { series, failed };
+}

@@ -229,15 +229,15 @@ function cutOld(list) {
 }
 
 /**
- * 거래 내역으로 채운 추정 기록 넣기: 전에 채운 추정 기록은 지우고, 첫 실제 기록보다 앞선 날만 넣어요 (실제 기록이 이겨요)
+ * 거래 내역으로 채운 추정 기록 넣기: 전에 채운 추정 기록은 지우고, 실제 기록이 없는 날만 넣어요 (같은 날은 실제 기록이 이겨요)
  * @returns {number} 넣은 날 수
  */
 export function setEstHistory(entries) {
     const list = main().history;
     const real = list.filter(x => !x.est);
-    const first = real[0]?.d ?? '9999-12-31';
-    const add = entries.filter(x => x.d < first).map(x => ({ ...x, est: true }));
-    list.splice(0, list.length, ...add, ...real);
+    const realDays = new Set(real.map(x => x.d));
+    const add = entries.filter(x => !realDays.has(x.d)).map(x => ({ ...x, est: true }));
+    list.splice(0, list.length, ...[...add, ...real].sort((a, b) => a.d.localeCompare(b.d)));
     persist();
     return add.length;
 }

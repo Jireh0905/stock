@@ -3,7 +3,7 @@
  *
  * 차트의 가로는 날짜 간격대로 그려요 (앱을 안 연 날은 점 없이 앞뒤를 이어요).
  * 평가금액 차트에는 매입금액을 점선으로 같이 그려서, 추가 매수로 늘어난 돈을 수익으로 착각하지 않게 해요.
- * 거래 내역으로 채운 추정 기록(est)은 옅은 잔 점선으로 그려서 실제 기록과 구분해요.
+ * 거래 내역으로 채운 기록(est) 중 기준점을 이은 추정은 옅은 잔 점선, 실제 종가로 채운 날은 실선(점은 속이 빈 점)으로 그려요.
  */
 import { won } from '../../core/format.js';
 import { MODES, RANGES, statsOf, pointsOf } from './history.js';
@@ -86,16 +86,17 @@ export function historyHtml(rows, st) {
     } else {
         body = `
             ${chartSvg(pointsOf(rows, st.mode), st.mode)}
-            ${st.mode === 'value' || s.est ? `<p class="chart-legend pf-hist-legend">${st.mode === 'value' ? '<span><i class="lg-value"></i>평가금액</span><span><i class="lg-cost"></i>매입금액 (넣은 돈)</span>' : ''}${s.est ? '<span><i class="lg-est"></i>추정</span>' : ''}</p>` : ''}
+            ${st.mode === 'value' || s.guessEst ? `<p class="chart-legend pf-hist-legend">${st.mode === 'value' ? '<span><i class="lg-value"></i>평가금액</span><span><i class="lg-cost"></i>매입금액 (넣은 돈)</span>' : ''}${s.guessEst ? '<span><i class="lg-est"></i>추정</span>' : ''}</p>` : ''}
             <ul class="rows rows-tight pf-hist-rows">
-                <li><span>${s.days < 2 ? `${md(s.last.d)} · 기록 1일` : `${ymd(s.first.d, s.last.d)} · 기록 ${s.days}일${s.est ? ` (추정 ${s.est}일 포함)` : ''}`}</span><span>${won(s.last.v)}원</span></li>
+                <li><span>${s.days < 2 ? `${md(s.last.d)} · 기록 1일` : `${ymd(s.first.d, s.last.d)} · 기록 ${s.days}일${s.est ? ` (거래 내역으로 채운 ${s.est}일 포함)` : ''}`}</span><span>${won(s.last.v)}원</span></li>
                 ${s.days < 2 ? '' : `<li><span>평가금액 변화</span><span class="tone-${tone(s.valueChange)}">${signedKrw(s.valueChange)}</span></li>
                 <li class="sub"><span>그중 시세로 생긴 손익 변화</span><span class="tone-${tone(s.plChange)}">${signedKrw(s.plChange)}</span></li>
                 <li class="sub"><span>그중 넣고 뺀 돈 (매입금액 변화)</span><span>${signedKrw(s.costChange)}</span></li>
                 <li><span>최고 · 최저</span><span>${shortKrw(s.hi.v)} (${md(s.hi.d)}) · ${shortKrw(s.lo.v)} (${md(s.lo.d)})</span></li>`}
             </ul>
-            ${s.est ? `<p class="pf-foot-note pf-est-note"><b>잔 점선은 거래 내역으로 채운 추정값</b>이에요 (최고·최저·기간 변화에도 들어가요).
-                매매 기록으로 그날 수량·매입금액을 되살리고, 가격은 1주·1달·3달·6달 전, 올해 초, 1년·5년 전 시세와 거래한 날 가격 사이를 이어서 그렸어요 — 그 사이 오르내림은 안 보여요.
+            ${s.est ? `<p class="pf-foot-note pf-est-note">거래 내역으로 채운 날이 ${s.est}일 들어 있어요 (최고·최저·기간 변화에도 들어가요). 매매 기록으로 그날 수량·매입금액을 되살렸어요.
+                ${s.closeEst ? `<b>${s.closeEst}일은 그날 실제 종가</b>로 계산했어요 (1년보다 전은 일주일에 한 번).` : ''}
+                ${s.guessEst ? `<b>잔 점선 ${s.guessEst}일은 추정값</b>이에요 — 날짜별 종가를 못 받은 종목은 1주·1달·3달·6달 전, 올해 초, 1년·5년 전 시세와 거래한 날 가격 사이를 이어서 그려서 그 사이 오르내림은 안 보여요.` : ''}
                 배당은 빠졌고, 매매 기록이 없는 종목은 담은 날부터, 펀드·금·코인은 담은 날부터 지금 값으로 넣었어요. 5년보다 전은 못 채워요.</p>` : ''}
             ${s.days - s.est < 3 && !s.est ? `<p class="pf-foot-note">기록이 아직 적어요. 앱을 열 때마다 그날 평가금액이 쌓여서 선이 길어져요.${s.days < 2 ? ' 평가금액 변화와 최고·최저는 다른 날 기록이 생기면 보여요.' : ''}</p>` : ''}`;
     }
@@ -118,7 +119,7 @@ function ymd(a, b) {
     return a.slice(0, 4) === b.slice(0, 4) ? `${md(a)} → ${md(b)}` : `${a.slice(2, 4)}.${md(a)} → ${b.slice(2, 4)}.${md(b)}`;
 }
 
-/** [거래 내역으로 과거 채우기] · [추정 기록 지우기] */
+/** [거래 내역으로 과거 채우기] · [채운 기록 지우기] */
 function fillHtml(st) {
     if (!st.canFill && !st.estCount) return '';
     const f = st.fill ?? {};
@@ -126,7 +127,7 @@ function fillHtml(st) {
     return `
         <div class="pf-hist-fill">
             ${st.canFill ? `<button type="button" class="mini-btn" data-hist-fill data-needs-net ${loading ? 'disabled' : ''}>${loading ? '채우는 중…' : st.estCount ? '거래 내역으로 다시 채우기' : '거래 내역으로 과거 채우기'}</button>` : ''}
-            ${st.estCount ? `<button type="button" class="mini-btn" data-hist-clear-est ${loading ? 'disabled' : ''}>추정 기록 지우기 (${st.estCount}일)</button>` : ''}
+            ${st.estCount ? `<button type="button" class="mini-btn" data-hist-clear-est ${loading ? 'disabled' : ''}>채운 기록 지우기 (${st.estCount}일)</button>` : ''}
         </div>
         ${f.note ? `<p class="pf-foot-note${f.status === 'error' ? ' is-warn' : ''}">${f.note}</p>` : ''}
         ${!st.estCount && !f.note && st.canFill ? '<p class="pf-foot-note">매매 기록이 있으면, 앱을 쓰기 전 날도 그때 담았던 것처럼 추정해서 채워 볼 수 있어요.</p>' : ''}`;

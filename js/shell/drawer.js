@@ -10,6 +10,7 @@ import * as portfolio from '../core/portfolio-store.js';
 import { askConfirm } from '../core/confirm-dialog.js';
 import { eulReul } from '../core/format.js';
 import { downloadPlace } from '../features/portfolio/backup.js';
+import { clearPrices } from '../core/price-history.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -61,13 +62,16 @@ export function setupDrawer({ onReset, onDeviceClear }) {
         const yes = await askConfirm({
             files: backupFilesBox(),
             title: '기기 저장 데이터를 지울까요?',
-            message: `이 기기에 저장한 포트폴리오 ${eulReul(what)} 지워요.\n이 탭의 최근 검색 종목과 포트폴리오 화면 설정도 함께 지워요.
+            message: `이 기기에 저장한 포트폴리오 ${eulReul(what)} 지워요.\n이 탭의 최근 검색 종목, 포트폴리오 화면 설정, 받아 둔 날짜별 시세도 함께 지워요.
 지우면 되돌릴 수 없어요. (필요하면 먼저 포트폴리오 → 백업 파일 저장)`,
             ok: '지우기',
             danger: true,
         });
         if (!yes) return;
         portfolio.clearAll();
+        // 날짜별 종가 저장(IndexedDB)과 이어 받은 날도 같이
+        clearPrices().catch(() => {});
+        try { localStorage.removeItem('stockTools.priceSync'); } catch { /* 막혀 있으면 그대로 */ }
         onDeviceClear();
     });
     refreshDeviceBtn();
