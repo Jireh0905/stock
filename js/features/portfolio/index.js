@@ -17,7 +17,7 @@
  *   index.js .................. 화면 연결 · 시세 받기 · 자동 갱신 (이 파일)
  *
  * 시세: 국내는 네이버(core/naver.js, 모든 종목 한 번에), 미국은 트레이딩뷰(15분 지연, 한 번에).
- *   국내는 하나라도 거래 중이면(NXT 포함) 30초마다, 미국은 1분마다 새로 받아요.
+ *   국내는 하나라도 거래 중이면(NXT 포함) 30초마다, 미국은 1분마다 새로 받아요. 금·코인(주식 외 자산)은 밤·주말에도 1분마다.
  *   받은 시세는 포트폴리오와 함께 저장해서, 오프라인이면 지난 값으로 보여줘요.
  *
  * 다시 그리기는 morph(바뀐 글자·속성만 고치기)라서, 펼친 칸에서 평단을 고치는 동안 시세가 갱신돼도
@@ -58,13 +58,13 @@ import { historyHtml } from './history-view.js';
 import { loadPerf, perfFor, tickerOf, BENCH, loadBackfill } from './perf-data.js';
 import { stockEvents, earliestOf, backfillHistory, anchorDates } from './backfill.js';
 import { hasRelay } from '../../core/price-relay.js';
-import { ensureMany } from '../../core/price-history.js';
+import { ensureMany, SYNC_KEY } from '../../core/price-history.js';
 import { dividendsOf } from './dividend.js';
 import { dividendHtml } from './dividend-view.js';
 import { sectorOf } from './sector.js';
 import { parseHoldings, parseTrades, parseTradeHistory, looksLikeTrades, normalize, guessValueKind } from './paste-import.js';
 import { pasteHtml } from './paste-view.js';
-import { evaluateAssets, mergeTotals, readAsset, textsOf } from './assets.js';
+import { evaluateAssets, mergeTotals, readAsset, textsOf, assetQuoteKey } from './assets.js';
 import { assetsHtml, assetFormHtml } from './assets-view.js';
 import { loadAssetQuotes } from './asset-quotes.js';
 
@@ -72,11 +72,12 @@ const AUTO_REFRESH_MS = 30 * 1000;
 /** 매매 기록 종류 이름 */
 const SIDE_NAMES = { buy: '매수', sell: '매도', edit: '고침' };
 const UNDO_MS = 6000;
-/** 날짜별 종가를 마지막으로 이어 받은 날 (하루 한 번만) */
-export const SYNC_KEY = 'stockTools.priceSync';
 
-/** 시세 받기 상태 (모듈 변수라 다른 화면에 다녀와도 남아요) */
-const live = { loading: false, error: '', time: 0 };
+/**
+ * 시세 받기 상태 (모듈 변수라 다른 화면에 다녀와도 남아요)
+ * got: 이 창에서 실제로 받은 시세 { 'kr:005930' → 받은 날 } — 오늘 기록은 오늘 받은 시세로만 남겨요 (recordToday)
+ */
+const live = { loading: false, error: '', time: 0, got: new Map() };
 /** 이 창에서 오늘 환율을 자동으로 받아 봤는지 (한 번만) */
 let fxTried = false;
 /** 오늘 환율을 받는 중 (처음 값 1,300원이 잠깐 보이지 않게, 담기 칸에 "받는 중"으로) */
@@ -182,7 +183,10 @@ export default {
             rebalCash: typeof ctx.inputs?.rebalCash === 'string' ? ctx.inputs.rebalCash : '',              // 비중 맞추기: 추가 입금 글자
         };
         const remember = () => ctx.saveInputs({ ...ui });
-        /** 비중 맞추기 설정(<details>)을 펼쳤는지 — HTML에 open을 같이 그려야 다시 그릴 때(허용 범위를 치는 중) 접히지 않아요 */
+        /**
+         * 비중 맞추기 설정(<details>)을 펼쳤는지. 다시 그리기(morph)는 펼친 상태를 그대로 두지만(ee7b096),
+         * 카드를 접었다 펴거나 종목이 생겨 카드가 새로 만들어질 때도 펼친 채로 보이게 기억해 HTML에 같이 그려요.
+         */
         let rebalSetOpen = false;
         // 올해 실현한 해외 손익 칸 (부호는 [이익 | 손실] 버튼, 칸에는 크기만)
         const realized0 = store.getSettings().realizedUs;
@@ -255,6 +259,8 @@ export default {
         let tradeError = '';
         // 주식 외 자산 칸: assetOpen = 'new'(새로 담기) | 자산 id(펼쳐서 고치기) | null
         let assetOpen = null;
+        // 자산 고치기 칸을 연 동안 지킬 자산 순서 (id 목록). 칸을 닫으면 null → 다시 금액순
+        let assetOrder = null;
         let assetType = 'value';
         let assetValues = {};
         let assetError = '';
@@ -289,6 +295,7 @@ export default {
             if (mode === 'sell' && qty > h.qty + 1e-9) return { error: `보유 수량(${textOf(h.qty)}주)보다 많이 팔 수 없어요` };
             if (h.kind === 'us' && !(fx > 0)) return { error: '환율을 확인해 주세요' };
             if (!/^\d{4}-\d{2}-\d{2}$/.test(tradeValues.date ?? '')) return { error: '날짜를 넣어 주세요' };
+            if (tradeValues.date > today()) return { error: '날짜는 오늘이나 그 전으로 골라 주세요' };
             return { price, qty, fx: h.kind === 'us' ? fx : null, date: tradeValues.date };
         }
 
@@ -519,15 +526,17 @@ export default {
             const res = parseTradeHistory(paste.text, lists, store.getAliases());
             paste.mode = 'trade';
             const groups = new Map();
-            for (const x of res.recs) {
+            // 겹친 것 같은 똑같은 건(overlaps)도 같은 줄에 넣되 체크를 끈 채로 (진짜 두 번 거래했으면 사용자가 켜요)
+            for (const x of [...res.recs, ...res.overlaps.map(o => ({ ...o, overlap: true }))]) {
                 const key = x.stock ? `${x.stock.kind}:${x.stock.code}` : `?${normalize(x.raw)}`;
                 if (!groups.has(key)) groups.set(key, []);
                 groups.get(key).push(x);
             }
             for (const list of groups.values()) {
+                list.sort((a, b) => a.seq - b.seq);   // 겹친 건도 글자 순서 자리에
                 const r = {
                     id: `p${++pasteSeq}`, kind: 'trade', raw: list[0].raw,
-                    recs: list.map(x => ({ ...x, id: `t${++pasteSeq}`, on: true, order: res.desc ? -x.seq : x.seq })),
+                    recs: list.map(x => ({ ...x, id: `t${++pasteSeq}`, on: !x.overlap, order: res.desc ? -x.seq : x.seq })),
                 };
                 paste.rows.push(r);
                 setTradeStock(r, list[0].stock);
@@ -551,11 +560,15 @@ export default {
         function setTradeStock(r, stock) {
             r.stock = stock;
             r.existing = stock ? store.findHolding(stock.kind, stock.code) : null;
-            const done = stock ? store.getTrades().filter(t => t.kind === stock.kind && t.code === stock.code) : [];
+            // 기록과 짝지은 건은 빼 가요: 같은 거래가 기록에 1건이면 붙여 넣은 같은 거래 중 1건만 "이미 있어요".
+            // (같은 날 같은 가격·수량으로 진짜 두 번 산 것이 모두 빠지지 않게, 12-04 사용자 결정)
+            const pool = stock ? store.getTrades().filter(t => t.kind === stock.kind && t.code === stock.code) : [];
             for (const x of r.recs) {
                 x.unit = unitOf(x, stock);
-                x.dup = done.some(t => t.side === x.side && t.date === x.date && Math.abs(t.qty - x.qty) < 1e-6
+                const i = pool.findIndex(t => t.side === x.side && t.date === x.date && Math.abs(t.qty - x.qty) < 1e-6
                     && Math.abs(t.price - x.unit) <= x.unit * 0.005);
+                x.dup = i >= 0;
+                if (i >= 0) pool.splice(i, 1);
             }
             r.act = r.existing ? 'merge' : 'add';
             calcTrade(r);
@@ -600,6 +613,7 @@ export default {
             }
             Object.assign(paste, { note: '담는 중… (미국 종목은 건마다 그날 환율을 받아요)', warn: false });
             draw();
+            const g = store.dataGen();
             // 미국 종목: 건마다 그날 기준 환율 (못 받으면 지금 기준 환율)
             const fxOf = new Map();
             const usDates = [...new Set(todo.filter(r => r.stock.kind === 'us').flatMap(r => activeRecs(r).map(x => x.date || paste.date)))];
@@ -607,6 +621,11 @@ export default {
                 await Promise.all(usDates.map(async (dt) => {
                     try { fxOf.set(dt, (await fxOnDate(dt)).rate); } catch (err) { console.warn('[포트폴리오] 거래 내역 환율:', dt, err); }
                 }));
+            }
+            // 환율을 받는 동안 기기 저장 데이터를 지웠거나 백업으로 바꿨으면 담지 않아요 (지운 데이터가 되살아나지 않게)
+            if (g !== store.dataGen()) {
+                Object.assign(paste, { note: '담는 동안 포트폴리오가 바뀌어서(기기 저장 데이터 삭제·백업 불러오기) 담지 않았어요. 다시 눌러 주세요.', warn: true });
+                return draw();
             }
             const settings = store.getSettings();
             let stocks = 0;
@@ -660,6 +679,14 @@ export default {
          */
         async function fillHistory(auto = false, quiet = false) {
             if (fill.status === 'loading') return;
+            const g = store.dataGen();
+            /** 기다리는 동안 화면을 떠났거나 데이터가 바뀌었으면(기기 저장 데이터 삭제·백업 불러오기) 저장하지 않고 그만둬요 */
+            const gone = () => !view.isConnected || g !== store.dataGen();
+            const stop = () => {
+                fill = {};
+                // 하루 한 번 이어 받기였으면 다음에 화면을 열 때 다시 해요
+                if (quiet) { try { localStorage.removeItem(SYNC_KEY); } catch { /* 막혀 있으면 그대로 */ } }
+            };
             const stocks = stockEvents(store.getTrades(), store.getHoldings());
             const assets = store.getAssets();
             const from = earliestOf(stocks, assets);
@@ -681,10 +708,12 @@ export default {
                         fill = { status: 'loading', note: `날짜별 시세 받는 중 (${n}/${total}종목)` };
                         draw();
                     }));
+                    if (gone()) return stop();
                 }
                 // ② 날짜별 종가가 있으면 어제까지 빈 날도, 없으면 첫 실제 기록 전까지만
                 const before = daily.size ? today() : firstReal;
                 const { perf, fxRows } = await loadBackfill([...stocks.values()], from);
+                if (gone()) return stop();
                 const res = backfillHistory({ stocks, assets, perf, fxRows, quotes: store.getQuotes(), fxNow: getFx(), today: today(), before, daily });
                 const before0 = store.getHistory().filter(x => x.est).length;
                 const n = store.setEstHistory(res.entries);
@@ -699,6 +728,7 @@ export default {
                     if (ui.histRange !== 'all') { ui.histRange = 'all'; remember(); }
                 } else if (quiet && n === before0) fill = {};   // 하루 한 번 이어 받기: 바뀐 게 없으면 글자도 안 남겨요
             } catch (err) {
+                if (gone()) return stop();
                 console.warn('[포트폴리오] 과거 채우기:', err);
                 fill = { status: 'error', note: `과거 시세를 받지 못했어요 (${err?.message ?? err}). 잠시 뒤 다시 눌러 주세요.` };
             }
@@ -877,7 +907,9 @@ export default {
             const assetForm = assetOpen
                 ? assetFormHtml(assetOpen === 'new' ? assetType : assets.find(a => a.id === assetOpen).type, assetValues, { mode: assetOpen === 'new' ? 'add' : 'edit', error: assetError, today: today() })
                 : '';
-            put('assets', () => assetsHtml(av, { openId: assetOpen === 'new' ? null : assetOpen, form: assetForm, total: all.total.valueKrw, newOpen: assetOpen === 'new' }),
+            if (!assetOpen || assetOpen === 'new') assetOrder = null;
+            else assetOrder ??= [...av.rows].sort((a, b) => b.valueKrw - a.valueKrw).map(r => r.a.id);
+            put('assets', () => assetsHtml(av, { openId: assetOpen === 'new' ? null : assetOpen, form: assetForm, total: all.total.valueKrw, newOpen: assetOpen === 'new', order: assetOrder }),
                 () => (assets.length ? `${assets.length}개 · ${shortKrw(av.total.valueKrw)} · ${signedShortKrw(av.total.plKrw)}` : '아직 담은 자산이 없어요'));
             if (!holdings.length && any) {
                 put('list', () => listHtml(ev, { rows: [], sort: ui.sort, openId: null, fx, etfOf, etfRate: 0, detailBody, sectorOf: sectorOfH, addOpen: !addCard.hidden }),
@@ -905,6 +937,11 @@ export default {
                         ? `${res.lines.length}종목 팔면 ${shortKrw(res.receive)} 받아요`
                         : '팔 종목을 고르지 않았어요'));
                 syncSettingInputs(settings);
+                // 팔 수량 칸: 비중순 목록이 바뀌면 morph가 칸을 자리대로 다시 써서 친 글자가 다른 종목 옆에 남아요 → 종목 id로 맞춰요
+                view.querySelectorAll('[data-sell-qty]').forEach(input => {
+                    const want = ui.sellQty[input.dataset.sellQty] ?? '';
+                    if (input.value !== want) input.value = want;
+                });
                 // 비중 맞추기 (목표 % → 팔고 살 것). 수수료·세금은 지금 팔면?과 같은 설정·올해 실현 손익
                 const rebal = store.getRebal();
                 const targets = store.getTargets();
@@ -917,7 +954,12 @@ export default {
                         hasAssets: assets.some(a => a.type !== 'deposit' && a.type !== 'saving'), hasUs: ev.total.usCount > 0,
                     });
                 }, () => {
-                    if (!rb.check.ok) return '아직 목표를 정하지 않았어요';
+                    if (!rb.check.ok) {
+                        // 목표를 일부만 넣었으면 "안 정함"이 아니라 무엇이 남았는지 (빈 칸·합계)
+                        const { missing = [], sum = 0 } = rb.check;
+                        if (!Object.keys(targets).length) return '아직 목표를 정하지 않았어요';
+                        return missing.length ? `목표 빈 칸 ${missing.length}개` : `목표 합계 ${Math.round(sum * 10) / 10}% (100%가 돼야 해요)`;
+                    }
                     const w = worstOf(base.items, targets);
                     return w ? `목표에서 가장 먼 종목: ${w.name} ${driftText(w.drift)}` : '';
                 });
@@ -1012,7 +1054,8 @@ export default {
             const tickers = perfTickers();
             const key = [...new Set(tickers)].sort().join(',');
             const c = perfFor(key);
-            if (holdings.length && !c && isOnline()) loadPerf(tickers, draw);   // 처음 한 번 (실패하면 [다시 시도]로만) — 접혀 있어도 미리 받아요
+            // 처음 한 번 + 받은 지 10분이 지나면 새로 (loadPerf가 10분 안이면 그냥 돌아가요. 실패하면 [다시 시도]로만) — 접혀 있어도 미리 받아요
+            if (holdings.length && isOnline() && (!c || c.status === 'ok')) loadPerf(tickers, draw);
             if (folded('history')) {
                 const last = history.at(-1);
                 return morph(slot('history'), foldedHtml('history', last ? `기록 ${history.length}일 · 최근 ${shortKrw(last.v)}` : '아직 기록이 없어요'));
@@ -1085,7 +1128,7 @@ export default {
             const holdings = store.getHoldings();
             const krCodes = kr ? [...new Set(holdings.filter(h => h.kind === 'kr').map(h => h.code))] : [];
             const usStocks = us ? holdings.filter(h => h.kind === 'us') : [];
-            // 금·코인 (국내 시세를 받을 때 같이. 코인은 밤에도 움직여서 자동 갱신 때도)
+            // 금·코인 (국내 시세를 받을 때 같이. 밤·주말에도 움직여서 자동 갱신 때는 1분마다 따로도 — 아래 타이머)
             const quoted = other ? store.getAssets().filter(a => a.type === 'gold' || a.type === 'coin') : [];
             if (!krCodes.length && !usStocks.length && !quoted.length) {
                 recordToday();   // 예금·적금·펀드만 있어도 오늘 기록은 남겨요
@@ -1126,6 +1169,8 @@ export default {
                 Object.assign(fresh, assetRes.value.fresh);
                 errors.push(...assetRes.value.errors);
             }
+            const day = today();
+            Object.keys(fresh).forEach(k => live.got.set(k, day));
             store.saveQuotes(fresh);
             recordToday();
             live.loading = false;
@@ -1134,11 +1179,22 @@ export default {
             draw();
         }
 
-        /** 자산 추이: 모든 종목·자산 시세가 있으면 오늘 평가금액을 남겨요 (같은 날은 덮어써서 마지막 값) */
+        /**
+         * 자산 추이: 모든 종목·자산 시세를 오늘 받았으면 오늘 평가금액을 남겨요 (같은 날은 덮어써서 마지막 값)
+         * 못 받으면 안 남겨요: 저장해 둔 지난 시세(어제 값)나 처음 값 환율(1,300원)로 오늘 기록이 생기지 않게.
+         */
         function recordToday() {
             const fx = getFx();
+            const holdings = store.getHoldings();
+            const assets = store.getAssets();
+            const day = today();
+            const keys = [...holdings.map(h => store.quoteKey(h.kind, h.code)), ...assets.map(assetQuoteKey).filter(Boolean)];
+            if (keys.some(k => live.got.get(k) !== day)) return;
+            // 환율을 쓰는데(미국 종목·금·달러 자산) 아직 처음 값이면 기다려요 (오늘 환율을 받으면 loadFx가 다시 불러요)
+            const fxUsed = holdings.some(h => h.kind === 'us') || assets.some(a => a.type === 'gold' || (a.type === 'value' && a.cur === 'usd'));
+            if (fxUsed && !hasFx()) return;
             const quotes = store.getQuotes();
-            const snap = snapshotOf(evaluate(store.getHoldings(), quotes, fx), fx, undefined, evaluateAssets(store.getAssets(), quotes, fx, today()));
+            const snap = snapshotOf(evaluate(holdings, quotes, fx), fx, undefined, evaluateAssets(assets, quotes, fx, day));
             if (snap) store.recordHistory(snap);
         }
 
@@ -1211,6 +1267,7 @@ export default {
             try {
                 const { rate, date } = await fetchTodayFx();
                 setFx(rate, date);
+                recordToday();   // 환율을 기다리던 오늘 기록 (시세를 다 받았을 때만 남아요)
                 if (!quiet) showToast(`${date.slice(5).replace('-', '/')} 환율 ${rate.toLocaleString('ko-KR')}원을 넣었어요`);
             } catch (err) {
                 if (!quiet) showToast('오늘 환율을 받지 못했어요');
@@ -1412,7 +1469,8 @@ export default {
 
         /** 펼친 칸의 입력칸을 지워서 다음 그리기 때 새로 만들게 해요 */
         function freshDetail() {
-            view.querySelectorAll('.pf-item.is-open .pf-trade, .pf-item.is-open .pf-form').forEach(el => el.remove());
+            // 보유 종목 카드 안에서만 (주식 외 자산 카드의 펼친 고치기 칸도 .pf-item.is-open .pf-form이라 같이 지워지면 안 돼요)
+            slot('list').querySelectorAll('.pf-item.is-open .pf-trade, .pf-item.is-open .pf-form').forEach(el => el.remove());
             slot('list').__html = '';   // 같은 HTML이어도 morph가 건너뛰지 않고 다시 맞추게
         }
 
@@ -1737,6 +1795,12 @@ export default {
             if (e.key === 'Enter' && e.target.matches('[data-trade], [data-trade-form] [data-pf-krw]')) {
                 e.preventDefault();
                 return saveTrade(detailMode);
+            }
+            // 주식 외 자산 칸에서 Enter = 그 자산 [담기]·[저장] (자산 칸도 .pf-form이라 아래로 가면 보유 종목 고치기가 저장돼요)
+            if (e.key === 'Enter' && e.target.matches('input[data-af]')) {
+                e.preventDefault();
+                if (assetOpen) saveAsset();
+                return;
             }
             if (e.key !== 'Enter' || !e.target.closest('.pf-form input')) return;
             e.preventDefault();
@@ -2102,7 +2166,9 @@ export default {
             const holdings = store.getHoldings();
             const krOpen = holdings.some(h => h.kind === 'kr' && quotes[store.quoteKey('kr', h.code)]?.open);
             const usDue = ticks % 2 === 0 && holdings.some(h => h.kind === 'us');
-            if (krOpen || usDue) load({ kr: krOpen, us: usDue });
+            // 금·코인은 밤·주말에도 움직여서 1분마다 (주식 없이 자산만 있어도). 국내가 거래 중이면 국내와 같이 30초마다
+            const otherDue = ticks % 2 === 0 && store.getAssets().some(a => a.type === 'gold' || a.type === 'coin');
+            if (krOpen || usDue || otherDue) load({ kr: krOpen, us: usDue, other: krOpen || otherDue });
         }, AUTO_REFRESH_MS);
 
         /**

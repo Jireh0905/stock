@@ -142,8 +142,9 @@ export default {
                         result: { text: `1년 ${money(r.annualNet, market)}`, sub: `한 달 ${money(r.monthlyNet, market)}`, tone: 'up' },
                     }),
                     // 적립식 계산기로: 지금 평가 금액을 처음 넣는 돈으로, 현재가 기준 배당 수익률·세율과 함께
+                    // 처음 넣는 돈: 국내는 원 단위 정수(적립식의 정수 칸에 소수가 들어가면 "3,703.5" → "37,035"가 돼서), 해외는 센트까지
                     onSendToSaving: () => ctx.sendTo('saving', {
-                        initial: r.invested,
+                        initial: isGlobal(market) ? Math.round(r.invested * 100) / 100 : Math.round(r.invested),
                         divYield: r.yield,
                         divTax: Math.round(r.taxRate * 1000) / 10,
                     }),

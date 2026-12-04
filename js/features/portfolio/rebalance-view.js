@@ -4,7 +4,7 @@
  *   [사고팔기 | 추가 입금만] → 범위 · 추가 입금 → 종목별 지금 % · 목표 % 칸 · 차이 → 목표 합계 · 채우기 버튼
  *   → 결과 (팔기 · 사기 · 그대로, 받는 돈 · 드는 돈 · 남는 돈) → 설정 (허용 범위 · 미국 소수점)
  */
-import { won, wonPrecise } from '../../core/format.js';
+import { wonPrecise } from '../../core/format.js';
 import { escapeHtml } from '../../core/stock-search.js';
 import { krw, kindTag, shortKrw } from './view.js';
 import { foldTitle } from './fold.js';
@@ -39,7 +39,8 @@ const HOLD_TEXT = {
  * @param {object} res - rebalance.rebalance 결과 (ok가 false면 reason)
  * @param {object | null} cost - rebalance.costsOf 결과 (res.ok일 때)
  * @param {{ targets: object, mode: 'trade' | 'cash', cashText: string, rebal: { scope, tolerance, usFrac }, hasAssets: boolean, hasUs: boolean, setOpen: boolean }} st
- *   setOpen: 설정을 펼쳐 두었는지 (다시 그릴 때 morph가 open 속성을 지워 접히지 않게 index.js가 기억해요)
+ *   setOpen: 설정을 펼쳐 두었는지 (index.js가 기억해요). 다시 그리기(morph)는 펼친 <details>를 그대로 두지만,
+ *            카드를 접었다 펴거나 종목이 0개 → 1개가 되어 카드가 새로 만들어질 때도 펼친 채로 보이게 HTML에 같이 그려요.
  */
 export function rebalanceHtml(base, res, cost, st) {
     const modes = [['trade', '사고팔기'], ['cash', '추가 입금만']]
@@ -128,7 +129,7 @@ function resultHtml(base, res, cost, st) {
     return `
         <div class="pf-rebal-result">
             ${warn}
-            ${!sells.length && !buys.length ? '<p class="mk-msg">지금 그대로 두면 돼요 (모두 허용 범위 안이에요)</p>' : ''}
+            ${!sells.length && !buys.length ? `<p class="mk-msg">${noTradeText(res)}</p>` : ''}
             ${sells.length ? `<h3 class="pf-rebal-h">팔기 <small>${sells.length}개</small></h3><ul class="pf-rebal-trades">${sells.map(lineHtml).join('')}</ul>` : ''}
             ${buys.length ? `<h3 class="pf-rebal-h">사기 <small>${buys.length}개</small></h3><ul class="pf-rebal-trades">${buys.map(lineHtml).join('')}</ul>` : ''}
             ${holds.length ? `<p class="pf-rebal-holds">그대로: ${holds.map(l => `${escapeHtml(l.name)} <small>(${HOLD_TEXT[l.hold] ?? '그대로'})</small>`).join(', ')}</p>` : ''}
@@ -145,6 +146,21 @@ function resultHtml(base, res, cost, st) {
             ${res.mode === 'cash' && res.zeroStuck ? `<p class="pf-sell-lost">목표가 0%인 종목 ${res.zeroStuck}개는 팔아야만 맞출 수 있어요 ([사고팔기]에서 봐요).</p>` : ''}
             ${net < 0 && res.mode === 'trade' ? '<p class="pf-sell-lost">모자란 돈은 수수료·세금이나 반올림 때문이에요. 추가 입금을 넣거나 사는 수량을 조금 줄여요.</p>' : ''}
         </div>`;
+}
+
+/**
+ * 사고팔 것이 없을 때 까닭 (모두 허용 범위 안 / 차이가 1주가 안 됨 / 추가 입금이 1주 값보다 작음)
+ * [추가 입금만]은 허용 범위를 쓰지 않아서 "허용 범위 안"이라고 하면 틀려요.
+ */
+function noTradeText(res) {
+    if (res.mode === 'cash') {
+        const short = res.lines.filter(l => l.hold === 'small' && l.kind !== 'asset' && l.unit > 0);
+        if (!short.length) return '추가 입금으로 살 종목이 없어요 (시세를 못 받았거나 모두 목표보다 많아요)';
+        const cheap = Math.min(...short.map(l => l.unit));
+        return `추가 입금 ${krw(res.cash)}으로는 목표보다 모자란 종목을 1주도 살 수 없어요 (가장 싼 1주 약 ${krw(Math.round(cheap))}). 입금액을 늘려 보세요.`;
+    }
+    if (res.lines.every(l => l.hold === 'tol' || l.hold === 'same')) return '지금 그대로 두면 돼요 (모두 허용 범위 안이에요)';
+    return '지금 그대로 두면 돼요 (목표와 차이가 1주가 안 되거나 허용 범위 안이에요)';
 }
 
 /** 팔기·사기 한 줄: 이름 · 몇 주 · 금액 · 지금 % → 맞춘 뒤 % */

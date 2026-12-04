@@ -100,6 +100,16 @@ function inRegularHours(now = new Date()) {
     return min >= 9 * 60 && min < 15 * 60 + 30;
 }
 
+/**
+ * 지금이 평일 한국 시간 8:00~20:00(대체거래소 NXT 포함 거래 시간대)인지. 휴장일은 따지지 않아요.
+ * 장 시작 전에 연 화면은 받은 값이 '장 마감'이라, 이 시간대에는 1분마다 다시 받아 장이 열렸는지 확인해요.
+ */
+function inTradingWindow(now = new Date()) {
+    const k = new Date(now.getTime() + 9 * 60 * 60 * 1000);   // 한국은 UTC+9 → UTC 값으로 읽으면 한국 시각
+    const min = k.getUTCHours() * 60 + k.getUTCMinutes();
+    return k.getUTCDay() >= 1 && k.getUTCDay() <= 5 && min >= 8 * 60 && min < 20 * 60;
+}
+
 /** 국내 제목: 이름 · 코드 · 시장 + 장중/장 마감 배지 */
 function krTitle(stock, d) {
     // 정규장 밖(프리·애프터마켓, NXT)에서도 거래 중이면 그 이름으로.
@@ -255,6 +265,12 @@ const tabsHtml = (stock, q, tab, showMini) => `
 let quote = null;
 /** 덤 정보 상태 (트레이딩뷰) { key: 'KRX:005930', status, data, time, error } */
 let insight = null;
+/**
+ * 받는 중인 시세·덤 정보 요청 (Promise). 받는 중에 다른 화면에 갔다 오면, 처음 요청은 떠난 화면을 그리려다 멈춰요.
+ * 그래서 돌아온 화면이 새로 요청하지 않고 이 요청이 끝날 때 다시 그려요.
+ */
+let quoteJob = null;
+let insightJob = null;
 
 export default {
     id: 'stock',
@@ -423,46 +439,65 @@ export default {
             if (!stock || !isOnline()) return;
             const key = ticker();
             if (insight?.key === key) {
-                if (insight.status === 'loading') return;
+                if (insight.status === 'loading') {
+                    insightJob?.then(draw);   // 받는 중이면 끝날 때 이 화면도 다시 그려요
+                    return;
+                }
                 if (!force && insight.data && Date.now() - insight.time < INSIGHT_MAX_AGE) return;
             }
             insight = { ...(insight?.key === key ? insight : { key }), status: 'loading' };
             draw();
-            try {
-                const data = await loadInsight(key);
-                if (insight?.key === key) insight = { key, status: 'ok', data, time: data.time };
-            } catch (err) {
-                // 예전에 받은 값이 있으면 그대로 보여줘요 (data는 남기고 상태만)
-                if (insight?.key === key) insight = { ...insight, status: 'error', error: err.message };
-            }
+            const job = insightJob = (async () => {
+                try {
+                    const data = await loadInsight(key);
+                    if (insight?.key === key) insight = { key, status: 'ok', data, time: data.time };
+                } catch (err) {
+                    // 예전에 받은 값이 있으면 그대로 보여줘요 (data는 남기고 상태만)
+                    if (insight?.key === key) insight = { ...insight, status: 'error', error: err.message };
+                }
+            })();
+            await job;
+            if (insightJob === job) insightJob = null;
             draw();
         };
 
-        /** 시세 받기 (같은 종목을 이미 받는 중이면 건너뛰어요) */
+        /** 시세 받기 (같은 종목을 이미 받는 중이면 새로 요청하지 않고, 그 요청이 끝날 때 다시 그려요) */
         const load = async () => {
             if (!stock || !isOnline()) return draw();
             loadMore();
             const code = stock.code;
-            if (quote?.code === code && quote.status === 'loading') return;
+            if (quote?.code === code && quote.status === 'loading') {
+                // 받는 중에 떠났다 돌아온 화면: "불러오는 중"부터 그리고, 처음 요청이 끝나면 결과를 그려요
+                draw();
+                quoteJob?.then(draw);
+                return;
+            }
             quote = { ...(quote?.code === code ? quote : { code }), status: 'loading' };
             draw();
-            try {
-                let data;
-                let time;
-                if (isUs()) {
-                    data = await loadUsQuote(stock);
-                    time = data.time;
-                } else {
-                    const res = await loadItems([code]);   // 국내
-                    data = res.items.find(it => it.code === code);
-                    if (data) await addKrDividend(data);   // ETF처럼 네이버에 배당이 없으면 트레이딩뷰 분배율로
-                    time = res.time;
+            const us = isUs();
+            const target = stock;
+            const job = quoteJob = (async () => {
+                try {
+                    let data;
+                    let time;
+                    if (us) {
+                        data = await loadUsQuote(target);
+                        time = data.time;
+                    } else {
+                        const res = await loadItems([code]);   // 국내
+                        data = res.items.find(it => it.code === code);
+                        if (data) await addKrDividend(data);   // ETF처럼 네이버에 배당이 없으면 트레이딩뷰 분배율로
+                        time = res.time;
+                    }
+                    if (!data) throw new Error('시세가 없어요 (거래 정지·상장 폐지일 수 있어요)');
+                    // quote(모듈 변수)가 아직 이 종목이면 저장 (떠났다 온 화면에서 다른 종목을 골랐으면 버려요)
+                    if (quote?.code === code) quote = { code, status: 'ok', data, time };
+                } catch (err) {
+                    if (quote?.code === code) quote = { ...quote, status: 'error', error: err.message };
                 }
-                if (!data) throw new Error('시세가 없어요 (거래 정지·상장 폐지일 수 있어요)');
-                if (stock?.code === code) quote = { code, status: 'ok', data, time };
-            } catch (err) {
-                if (stock?.code === code) quote = { ...quote, status: 'error', error: err.message };
-            }
+            })();
+            await job;
+            if (quoteJob === job) quoteJob = null;
             draw();
         };
 
@@ -559,12 +594,14 @@ export default {
 
         // 자동 갱신: 이 화면을 보고 있고, 탭이 보이고, 온라인일 때만
         //   국내는 거래 중일 때 30초마다, 해외는 15분 지연 값이라 1분마다 (30초 타이머 두 번에 한 번)
+        //   국내인데 받은 값이 '장 마감'이어도 평일 8:00~20:00이면 1분마다 다시 받아요
+        //   (장 시작 전에 열어 둔 화면도 장이 열리면 30초 갱신이 시작되게. 휴장일엔 '장 마감' 그대로)
         let ticks = 0;
         const autoTimer = setInterval(() => {
             if (!view.isConnected) return clearInterval(autoTimer);
             if (document.hidden || !isOnline() || !stock || quote?.code !== stock.code) return;
             ticks += 1;
-            if (isUs() ? ticks % 2 === 0 : quote.data?.open) load();
+            if (isUs() ? ticks % 2 === 0 : quote.data?.open || (inTradingWindow() && ticks % 2 === 0)) load();
         }, AUTO_REFRESH_MS);
 
         // 처음: 기억한 종목이 있으면 30초 안에 받은 값은 그대로, 아니면 새로 받기

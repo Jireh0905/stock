@@ -35,11 +35,19 @@ jobs:
   # 배포 전 검사: 하나라도 실패하면 아래 build·deploy를 하지 않아요 (사이트는 이전 상태 그대로)
   check:
     runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
     steps:
+      # main 최신을 받아요 (종목 목록 갱신이 부를 때 github.sha는 갱신 커밋 이전이라 ref: main이 필요해요)
       - name: 저장소 받기 (main 최신)
         uses: actions/checkout@v4
         with:
           ref: main
+
+      # 검사한 커밋을 기억해 build가 같은 커밋을 받게 해요 (그 사이 push가 와도 검사 안 된 커밋을 배포하지 않게)
+      - name: 검사할 커밋 기억
+        id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: 파일·경로·JSON 검사 (tools/check-site.py)
         run: python3 tools/check-site.py
@@ -66,10 +74,10 @@ jobs:
     needs: check
     runs-on: ubuntu-latest
     steps:
-      - name: 저장소 받기 (main 최신)
+      - name: 저장소 받기 (check가 검사한 커밋)
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ needs.check.outputs.sha }}
 
       - name: 사이트 파일 골라 담기
         run: |

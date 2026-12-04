@@ -67,7 +67,7 @@ export function calculateRecovery({ loss, steps, after, afterUnit }) {
     let value = start;
     let factor = 1;                  // 지금부터의 누적 배수
     let sum = 0;                     // 등락률을 단순히 더한 값 (비교용)
-    let cut = false;                 // 50년을 넘어서 잘랐는지
+    let cut = false;                 // 50년을 넘는 줄이 있어서 뺐는지
 
     const rows = steps.map((s, i) => {
         const u = unitOf(s.unit);
@@ -79,8 +79,13 @@ export function calculateRecovery({ loss, steps, after, afterUnit }) {
 
         const signed = s.dir === 'down' ? -s.pct : s.pct;
         const startDay = series.length - 1;
-        let days = dur * u.days;
-        if (startDay + days > MAX_DAYS) { days = MAX_DAYS - startDay; cut = true; }
+        const days = dur * u.days;
+        // 50년(MAX_DAYS)을 넘는 줄은 통째로 빼요 (그 뒤 줄도). 남은 날로 잘라 넣으면 짧은 기간에 등락 전체가 들어가고,
+        // 앞 줄이 딱 50년에서 끝나면 0일짜리 줄에 등락이 들어가서 틀려요.
+        if (startDay + days > MAX_DAYS) {
+            cut = true;
+            return { ...row, status: 'cut' };
+        }
         // 하루 비율: 기간 전체 배수를 날 수로 나눠 매일 같은 비율로 (−100%면 마지막 날 0)
         const total = 1 + signed / 100;
         const daily = Math.pow(Math.max(total, 0), 1 / days);

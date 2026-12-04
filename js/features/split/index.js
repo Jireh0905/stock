@@ -190,6 +190,7 @@ export default {
         /* ---------- 계산 + 그리기 ---------- */
         function refresh() {
             if (tab === 'buy') {
+                useRate(null); // 분할 매수는 기준 환율로 (매도 탭에서 정한 매도 시 환율이 남지 않게)
                 result = calculateAverage(readBuy());
                 const r = result;
                 renderBuyResult(resultEl, r, viewMarket(market), {
@@ -223,7 +224,7 @@ export default {
                 result = calculateSplitSell(market, readSell());
                 const r = result;
                 updateSellHints(r);
-                useRate(r?.taxReady ? r.rateSell : null); // 원화로 볼 때는 매도 시 환율로
+                useRate(r?.taxReady ? r.rateSell : null); // 원화로 볼 때 받는 돈 쪽은 매도 시 환율로 (원가 쪽은 result-view가 매수 시 환율로)
                 renderSellResult(resultEl, r, viewMarket(market), {
                     onSave: () => {
                         const krw = !isGlobal(market) || r.taxReady;

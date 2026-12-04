@@ -393,8 +393,10 @@ export function looksLikeTrades(text) {
  *   · 날짜·종목이 빠진 건은 앞 건을 따라요 (한 날짜에 여러 건, 종목 하나의 거래 내역 화면).
  * @param {string} text
  * @param {{ kr, us } | null} lists - 종목 목록 (없으면 이름만)
- * @returns {{ recs: Array<{ seq, date, side, raw, stock, qty, amt, price, cur }>, bad: number, desc: boolean, note: string }}
+ * @returns {{ recs: Array<{ seq, date, side, raw, stock, qty, amt, price, cur }>, overlaps: Array, bad: number, desc: boolean, note: string }}
  *   seq: 글자 순서 · desc: 최신 건이 위 (농협·토스) · bad: 수량·금액을 다 못 읽은 건
+ *   overlaps: 앞 건과 날짜·매수매도·종목·수량·금액이 모두 같아 recs에서 뺀 건 (캡처가 겹친 것일 수도, 진짜 두 번 거래한 것일 수도 있어서
+ *             버리지 않고 돌려줘요. 화면은 체크를 끈 채로 보여주고, 사용자가 켜면 담아요 — 12-04 사용자 결정)
  */
 export function parseTradeHistory(text, lists = null, aliases = {}) {
     const toks = tokenize(text, true);
@@ -486,11 +488,12 @@ export function parseTradeHistory(text, lists = null, aliases = {}) {
         out.push({ seq, date: r.date ?? '', side: r.side ?? 'buy', sideKnown: !!r.side, raw: r.raw ?? '', stock: r.stock,
             qty: r.qty, amt: r.cur === 'usd' ? Math.round(amt * 100) / 100 : amt, price: amt / r.qty, cur: r.cur ?? 'krw' });
     });
-    // 겹친 건(캡처 여러 장): 날짜·매수매도·종목·수량·금액이 같으면 하나만
+    // 겹친 건(캡처 여러 장): 날짜·매수매도·종목·수량·금액이 같으면 하나만 recs에, 나머지는 overlaps에 (버리지 않아요)
     const seen = new Set();
+    const overlaps = [];
     const recsOut = out.filter(r => {
         const key = [r.date, r.side, r.stock ? `${r.stock.kind}:${r.stock.code}` : normalize(r.raw), r.qty, r.amt].join('|');
-        if (seen.has(key)) return false;
+        if (seen.has(key)) { overlaps.push(r); return false; }
         seen.add(key);
         return true;
     });
@@ -499,8 +502,8 @@ export function parseTradeHistory(text, lists = null, aliases = {}) {
     const notes = [];
     if (!recsOut.length) notes.push('매수·매도 건을 찾지 못했어요. 날짜·매수/매도·수량·금액이 보이는 거래 내역 화면인지 확인해 주세요.');
     if (bad) notes.push(`수량·금액을 다 읽지 못한 ${bad}건은 뺐어요 (잘린 줄일 수 있어요).`);
-    if (out.length > recsOut.length) notes.push(`겹친 ${out.length - recsOut.length}건은 하나만 넣었어요.`);
-    return { recs: recsOut, bad, desc, note: notes.join(' ') };
+    if (overlaps.length) notes.push(`똑같은 건 ${overlaps.length}개는 캡처가 겹친 것 같아 체크를 꺼 뒀어요 (진짜 두 번 거래했으면 그 건을 체크하세요).`);
+    return { recs: recsOut, overlaps, bad, desc, note: notes.join(' ') };
 }
 
 /**

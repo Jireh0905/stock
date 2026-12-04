@@ -14,7 +14,7 @@ const tone = (n) => (Math.round(n) > 0 ? 'up' : Math.round(n) < 0 ? 'down' : 'fl
 const neg = (n) => (Math.round(n) ? `${minus}${won(n)}원` : '0원');
 const qtyText = (n) => n.toLocaleString('ko-KR', { maximumFractionDigits: 4 });
 /** 설정 칸 글자: 0.015 → "0.015" (wonPrecise는 소수 둘째 자리라 "0.02"가 돼요), 2500000 → "2,500,000" */
-export const settingText = (key, n) => n.toLocaleString('ko-KR', { maximumFractionDigits: key === 'usDeduction' ? 0 : 4 });
+export const settingText = (key, n) => (Number.isFinite(+n) ? (+n).toLocaleString('ko-KR', { maximumFractionDigits: key === 'usDeduction' ? 0 : 4 }) : '');
 const row = (label, value, cls = '') => `<li class="${cls}"><span>${label}</span><span>${value}</span></li>`;
 
 /** 설정 칸: [키, 이름, 단위, 안내] */
@@ -59,11 +59,11 @@ function pickHtml(r, st) {
     return `
         <li class="${on ? 'is-on' : ''}">
             <label class="pf-pick-name">
-                <input type="checkbox" data-sell-check="${h.id}" ${on ? 'checked' : ''}>
+                <input type="checkbox" data-sell-check="${escapeHtml(h.id)}" ${on ? 'checked' : ''}>
                 <span>${kindTag(h.kind)}${escapeHtml(h.name)}</span>
             </label>
             <span class="input-wrap pf-pick-qty">
-                <input data-sell-qty="${h.id}" inputmode="decimal" ${h.kind === 'kr' ? 'data-int' : ''} autocomplete="off"
+                <input data-sell-qty="${escapeHtml(h.id)}" inputmode="decimal" ${h.kind === 'kr' ? 'data-int' : ''} autocomplete="off"
                     placeholder="전량 ${qtyText(h.qty)}" value="${escapeHtml(st.qtyText[h.id] ?? '')}" ${on ? '' : 'disabled'}
                     aria-label="${escapeHtml(h.name)} 매도 수량"><span class="unit">주</span>
             </span>
@@ -162,7 +162,7 @@ function settingsHtml(s) {
                     <label class="field">
                         <span class="field-label">${label}</span>
                         <span class="input-wrap"><input data-set="${key}" inputmode="decimal" ${unit === '원' ? 'data-int' : ''} autocomplete="off"
-                            value="${settingText(key, s[key])}"><span class="unit">${unit}</span></span>
+                            value="${escapeHtml(settingText(key, s[key]))}"><span class="unit">${unit}</span></span>
                         <span class="hint">${hint}</span>
                     </label>`).join('')}
             </div>

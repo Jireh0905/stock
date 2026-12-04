@@ -151,7 +151,7 @@ export function createStockSearch(container, { kind = 'kr', onPick, autofocus = 
     const itemHtml = (s, i, query) => `
         <li role="option" id="ss-opt-${i}" class="ss-item" data-index="${i}" aria-selected="${i === active}">
             <span class="ss-name">${highlight(s.name, query)}</span>
-            <span class="ss-meta">${kind === 'all' ? `<span class="ss-tag is-${s.kind ?? 'kr'}">${kindTag(s)}</span>` : ''}${s.code} · ${escapeHtml(marketLabel(s))}</span>
+            <span class="ss-meta">${kind === 'all' ? `<span class="ss-tag is-${escapeHtml(s.kind ?? 'kr')}">${kindTag(s)}</span>` : ''}${escapeHtml(s.code)} · ${escapeHtml(marketLabel(s))}</span>
         </li>`;
 
     function render(items, query, title) {

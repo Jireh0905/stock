@@ -243,7 +243,7 @@ export function renderResult(el, r, view, { onSave, today, ref, defer = false })
         <div data-part="table">
         ${stepTable(r)}
         ${skipped.length ? `<p class="note">${skipped.join('·')}은 100%보다 많이 내릴 수 없어서 빼고 계산했어요.</p>` : ''}
-        ${r.cut ? '<p class="note">50년이 넘는 부분은 잘라서 계산했어요.</p>' : ''}
+        ${r.cut ? '<p class="note">50년을 넘는 줄은 빼고 계산했어요.</p>' : ''}
         ${sumNote(r)}
         </div>
         <div data-part="ref">

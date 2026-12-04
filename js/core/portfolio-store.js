@@ -13,26 +13,33 @@
  *     version: 1,
  *     portfolios: [{ id, name, holdings: [보유 종목], assets: [주식 외 자산], trades: [매매 기록], history: [날마다 기록], targets: {목표 %}, rebal: {비중 맞추기 설정} }],   ← 지금은 하나만 써요 (여러 개는 나중에 화면만 추가)
  *     quotes: { 'kr:005930': { price, prev, open, session, tradedAt, delay, time }, 'gold:XAU', 'coin:BTC' },   ← 마지막 시세 (오프라인일 때 지난 값)
- *     settings: { commKr, commUs, taxKr, usTax, usDeduction, etfTax, realizedUs, realizedYear },   ← 매도 시뮬레이션 설정 (바꾼 것만)
+ *     settings: { commKr, commUs, taxKr, usTax, usDeduction, etfTax, realizedUs, realizedYear, divTaxKr, divTaxUs },   ← 매도 시뮬레이션·예상 배당 설정 (바꾼 것만)
  *     backups: [{ name, at, kind: 'file' | 'copy' }],   ← 이 기기에서 만든 백업 (기기 데이터 삭제 때 지울 파일을 알려주려고. 백업 파일에는 넣지 않아요)
  *   }
  *   보유 종목 = { id, kind: 'kr' | 'us', code, name, market?(국내 K·Q·E), exchange?·type?·en?(미국),
  *               qty, avg (국내 원 / 미국 달러), buyFx (미국 매수 환율, null이면 기준 환율), addedAt,
- *               etfTax?(국내 ETF: 과세 ETF인지 사용자가 바꾼 값, 없으면 자동 — features/portfolio/etf-tax.js) }
+ *               etfTax?(국내 ETF: 과세 ETF인지 사용자가 바꾼 값, 없으면 자동 — features/portfolio/etf-tax.js),
+ *               sector?(비중 도넛 [섹터별]: 사용자가 직접 고른 섹터, 없으면 자동 — features/portfolio/sector.js) }
  *   매매 기록 = { id, date: '2026-12-01', side: 'buy' | 'sell' | 'edit'(고침), kind, code, name, price, qty, fx?(미국 환율),
  *               before?·after?(고침: { avg, qty, buyFx } 바꾸기 전·뒤),
+ *               realized?(매도: 실현 손익 원 — 국내는 수수료·세금 뺀 뒤, 미국은 수수료만 뺀 세전), fee?, tax?, avg?(매도 때 평단), at }
  *   목표 % = { 'kr:005930': 30, 'us:SCHD': 45, 'asset:<자산 id>': 10 } (비중 맞추기, features/portfolio/rebalance.js) — 종목을 빼도 남겨 둬요 (다시 담거나 되돌리면 그대로)
  *   비중 맞추기 설정 = { scope: 'stock' | 'all', tolerance: 허용 %p, usFrac: 미국 소수점 } (바꾼 것만, 처음 값은 REBAL_DEFAULTS)
  *   주식 외 자산 = 펀드·CMA·채권·금·코인·예금·적금 (모양은 features/portfolio/assets.js). 예전 저장에는 없어서 load에서 빈 목록을 붙여요.
  *   날마다 기록 = { d: '2026-12-01', v: 평가금액, c: 매입금액, kr: 국내 평가금액, us: 미국 평가금액(원), o?: 주식 외 자산(원), fx: 그날 기준 환율 }
  *               (자산 추이 그래프용, 하루 한 줄 — 그날 마지막으로 받은 시세로 덮어써요, features/portfolio/history.js)
- *               realized?(매도: 실현 손익 원 — 국내는 수수료·세금 뺀 뒤, 미국은 수수료만 뺀 세전), fee?, tax?, at }
+ *               est?(거래 내역으로 채운 추정 기록), px?('c': 그날 실제 종가로 계산)
  */
 const KEY = 'stockTools.portfolio';
-/** 저장 이름 (안내 문구에 보여줘요. 파일이 아니라 브라우저 저장소 안의 이름이에요) */
-export const STORE_NAME = KEY;
 const VERSION = 1;
 const listeners = new Set();
+/**
+ * 데이터 세대: 기기 저장 데이터 삭제·백업으로 바꾸기·다른 탭에서 지우기 때 1씩 올려요.
+ * 오래 걸리는 일(과거 채우기 등)이 시작할 때 값을 기억해 두고, 끝났을 때 바뀌었으면 저장하지 않아요
+ * (지운 뒤에 옛 데이터로 계산한 기록이 다시 생기지 않게).
+ */
+let gen = 0;
+export const dataGen = () => gen;
 
 /** localStorage를 쓸 수 있는지 (사생활 보호 모드·저장 막힘이면 false → 이 창에서만 기억) */
 let persistent = true;
@@ -342,9 +349,15 @@ export function setRebal(patch) {
 
 /* ---------- 기기 저장 데이터 ---------- */
 
-/** 기기에 남길 게 있는지 (보유 종목·주식 외 자산·매매 기록이 하나라도 있으면) */
-export const hasData = () => state.portfolios.some(p => p.holdings.length > 0 || p.assets?.length > 0 || p.trades?.length > 0 || p.history?.length > 0)
-    || state.backups?.length > 0;
+const filled = (o) => !!o && Object.keys(o).length > 0;
+
+/**
+ * 기기에 남길 게 있는지: 보유 종목·주식 외 자산·매매 기록·자산 추이 기록·비중 맞추기 목표와 설정·매도 설정·이 기기에서 만든 백업 목록 중 하나라도
+ * (없으면 persist가 저장을 지워요 — 그래서 바꾼 수수료·목표만 있어도 남겨야 해요)
+ */
+export const hasData = () => state.portfolios.some(p => p.holdings.length > 0 || p.assets?.length > 0 || p.trades?.length > 0 || p.history?.length > 0
+    || filled(p.targets) || filled(p.rebal))
+    || filled(state.settings) || state.backups?.length > 0;
 
 /** 매매 기록 수 (삭제 확인창 문구용) */
 export const tradeCount = () => state.portfolios.reduce((n, p) => n + (p.trades?.length ?? 0), 0);
@@ -368,6 +381,7 @@ export function exportData() {
 
 /** 백업으로 통째로 바꾸기 (검사는 backup.js가 먼저 해요). 이 기기에서 만든 백업 목록은 이 기기 것이라 그대로 둬요 */
 export function replaceAll(data) {
+    gen++;   // 옛 데이터로 하던 계산은 저장하지 않게
     state = {
         version: VERSION,
         portfolios: data.portfolios.map(p => ({ id: p.id, name: p.name, holdings: p.holdings, assets: p.assets ?? [], trades: p.trades ?? [], history: p.history ?? [], targets: p.targets ?? {}, rebal: p.rebal ?? {} })),
@@ -398,9 +412,18 @@ export function recordBackup(name, kind = 'file') {
  * 포트폴리오 데이터와 따로 저장해서 백업 파일에는 들어가지 않아요. 기기 저장 데이터 삭제(clearAll) 때 함께 지워요.
  */
 const FOLD_KEY = 'stockTools.portfolioFold';
-let fold = (() => {
-    try { return JSON.parse(localStorage.getItem(FOLD_KEY) ?? '{}') ?? {}; } catch { return {}; }
-})();
+/** localStorage의 작은 객체 읽기 (없거나 깨졌으면 빈 객체) */
+const readObj = (key) => {
+    try { const o = JSON.parse(localStorage.getItem(key) ?? '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; }
+};
+let fold = readObj(FOLD_KEY);
+
+/** 포트폴리오 말고 이 기기에 남는 것(카드 접기·캡처 이름)이 바뀌면 알려줘요 (메뉴의 기기 삭제 버튼) */
+const deviceListeners = new Set();
+export function subscribeDevice(fn) {
+    deviceListeners.add(fn);
+    return () => deviceListeners.delete(fn);
+}
 
 export const getFold = () => fold;
 
@@ -408,6 +431,7 @@ export const getFold = () => fold;
 export function setFold(id, folded) {
     fold = { ...fold, [id]: folded };
     try { localStorage.setItem(FOLD_KEY, JSON.stringify(fold)); } catch { /* 막혀 있으면 이 창에서만 기억 */ }
+    deviceListeners.forEach(fn => fn());
 }
 
 /**
@@ -415,22 +439,25 @@ export function setFold(id, folded) {
  * { 비교글자: { kind, code } } — 예: "미국배당주슈왑etf" → { kind: 'us', code: 'SCHD' }
  */
 const ALIAS_KEY = 'stockTools.pasteAlias';
-let aliases = (() => {
-    try { return JSON.parse(localStorage.getItem(ALIAS_KEY) ?? '{}') ?? {}; } catch { return {}; }
-})();
+let aliases = readObj(ALIAS_KEY);
 
 export const getAliases = () => aliases;
 
 export function setAlias(key, stock) {
     aliases = { ...aliases, [key]: { kind: stock.kind, code: stock.code } };
     try { localStorage.setItem(ALIAS_KEY, JSON.stringify(aliases)); } catch { /* 막혀 있으면 이 창에서만 기억 */ }
+    deviceListeners.forEach(fn => fn());
 }
+
+/** 기기 저장 데이터 삭제로 지울 게 있는지: 포트폴리오(hasData) + 캡처 글자로 고른 종목 이름 + 카드 접기 상태 */
+export const hasDeviceData = () => hasData() || filled(aliases) || filled(fold);
 
 /** 이 기기에서 만든 백업 (오래된 것부터) */
 export const getBackups = () => state.backups ?? [];
 
 /** 이 기기에 저장한 포트폴리오를 모두 지워요 (메뉴 → 기기 저장 데이터 삭제) */
 export function clearAll() {
+    gen++;   // 하던 과거 채우기·거래 내역 담기가 끝나도 저장하지 않게
     state = empty();
     try {
         localStorage.removeItem(KEY);
@@ -440,11 +467,17 @@ export function clearAll() {
     fold = {};
     aliases = {};
     listeners.forEach(fn => fn());
+    deviceListeners.forEach(fn => fn());
 }
 
 // 다른 탭에서 바꾸면 이 탭도 따라가요 (같은 사이트를 두 탭에 열어 둔 경우)
+// 카드 접기·캡처 이름도 다시 읽어요: 다른 탭에서 기기 저장 데이터를 지웠는데 이 탭 메모리의 옛 값을 다음 저장 때 다시 쓰지 않게
 window.addEventListener('storage', (e) => {
-    if (e.key !== KEY && e.key !== null) return;
+    if (e.key === FOLD_KEY || e.key === null) fold = readObj(FOLD_KEY);
+    if (e.key === ALIAS_KEY || e.key === null) aliases = readObj(ALIAS_KEY);
+    if (e.key !== KEY && e.key !== null) return deviceListeners.forEach(fn => fn());
+    if (e.newValue == null) gen++;   // 다른 탭에서 지웠어요 → 이 탭에서 하던 계산은 저장하지 않게
     state = load();
     listeners.forEach(fn => fn());
+    deviceListeners.forEach(fn => fn());
 });

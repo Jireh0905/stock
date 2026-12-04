@@ -53,14 +53,15 @@ export default {
      *
      * @param {object | null} inputs - 지금 시장의 저장된 입력값
      * @param {{ initial: number, divYield: number, divTax: number }} payload
+     * @param {'domestic' | 'global'} market - 국내는 처음 넣는 돈 칸이 정수만 받아서 원 단위로 반올림해요
      */
-    receive(inputs, { initial, divYield, divTax }) {
+    receive(inputs, { initial, divYield, divTax }, market) {
         return {
             ...inputs,
             tab: 'grow',
             values: {
                 ...inputs?.values,
-                initial: inputText(initial),
+                initial: inputText(isGlobal(market) ? initial : Math.round(initial)),
                 divYield: wonPrecise(Math.round(divYield * 100) / 100),
                 divTax: String(divTax),
                 reinvest: 'yes',

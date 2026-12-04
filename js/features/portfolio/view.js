@@ -360,8 +360,8 @@ function itemHtml(r, open, fx, etfOf, etfRate, detailBody, sectorOf) {
         ? `${usdText(r.valueLocal)}<small>${krw(r.valueKrw)}</small>`
         : krw(r.valueKrw);
     return `
-        <li class="pf-item${open ? ' is-open' : ''}" data-id="${h.id}">
-            <button type="button" class="pf-row" data-toggle="${h.id}" aria-expanded="${open}">
+        <li class="pf-item${open ? ' is-open' : ''}" data-id="${escapeHtml(h.id)}">
+            <button type="button" class="pf-row" data-toggle="${escapeHtml(h.id)}" aria-expanded="${open}">
                 <span class="pf-row-l">
                     <span class="pf-name">${kindTag(h.kind)}${escapeHtml(h.name)}</span>
                     <span class="pf-meta">${qtyText(h.qty)}주 · 평단 ${priceText(r, h.avg)}</span>
@@ -388,13 +388,13 @@ function sectorPickHtml(h, info) {
         <div class="pf-etf pf-sector">
             <label class="pf-sector-pick">
                 <span>섹터</span>
-                <select data-sector="${h.id}">
+                <select data-sector="${escapeHtml(h.id)}">
                     ${info.auto ? '' : '<option value="" selected>받는 중…</option>'}
                     ${options.map(o => `<option value="${escapeHtml(o)}" ${o === info.label ? 'selected' : ''}>${escapeHtml(o)}${o === info.auto ? ' (자동)' : ''}</option>`).join('')}
                 </select>
             </label>
             <p class="pf-etf-why">${info.manual
-                ? `직접 바꿈 (자동: ${escapeHtml(info.auto ?? '받는 중')}) <button type="button" class="mini-btn" data-sector-auto="${h.id}">자동으로 되돌리기</button>`
+                ? `직접 바꿈 (자동: ${escapeHtml(info.auto ?? '받는 중')}) <button type="button" class="mini-btn" data-sector-auto="${escapeHtml(h.id)}">자동으로 되돌리기</button>`
                 : '비중 도넛 [섹터별]에 쓰여요. 맞지 않으면 바꿔 주세요.'}</p>
         </div>`;
 }
@@ -409,11 +409,11 @@ function etfTaxHtml(h, info, etfRate) {
     return `
         <div class="pf-etf">
             <label class="pf-etf-check">
-                <input type="checkbox" data-etf-tax="${h.id}" ${info.taxable ? 'checked' : ''}>
+                <input type="checkbox" data-etf-tax="${escapeHtml(h.id)}" ${info.taxable ? 'checked' : ''}>
                 <span>매매차익 ${etfRate}% 과세 ETF <small>(지금 팔면?에 반영)</small></span>
             </label>
             <p class="pf-etf-why">${info.manual
-                ? `직접 바꿈 (${auto}) <button type="button" class="mini-btn" data-etf-auto="${h.id}">자동으로 되돌리기</button>`
+                ? `직접 바꿈 (${auto}) <button type="button" class="mini-btn" data-etf-auto="${escapeHtml(h.id)}">자동으로 되돌리기</button>`
                 : `${auto}. 맞지 않으면 체크를 바꿔 주세요.`}</p>
         </div>`;
 }

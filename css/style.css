@@ -1405,11 +1405,12 @@ body[data-typing] .toast.show { transform: translate(-50%, 0); }
 .mk-detail:last-child { border-bottom: 0; }
 .mk-detail .mk-msg { justify-content: center; min-height: 80px; }
 .mk-detail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
-.mk-tabs { margin-bottom: 8px; }
+/* 펼친 칸의 기간·차트 종류 버튼 (.segmented). 위에 붙는 탭 줄(.mk-tabs)과 다른 이름이에요 */
+.mk-seg { margin-bottom: 8px; }
 .mk-range { grid-template-columns: repeat(3, 1fr); width: 168px; margin-bottom: 0; }
-.mk-detail .st-chart + .mk-note, .mk-detail .mk-tabs + .st-chart { margin-top: 0; }
-.mk-detail .mk-tabs:not(.mk-range) { grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); }
-.mk-detail .mk-tabs button { padding: 0; font-size: 0.75rem; }
+.mk-detail .st-chart + .mk-note, .mk-detail .mk-seg + .st-chart { margin-top: 0; }
+.mk-detail .mk-seg:not(.mk-range) { grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); }
+.mk-detail .mk-seg button { padding: 0; font-size: 0.75rem; }
 .mk-period { font-size: 0.75rem; font-weight: 700; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .mk-period.tone-up { color: var(--up); }
 .mk-period.tone-down { color: var(--down); }
@@ -1838,7 +1839,7 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
 .pf-fxhelp.is-split { padding: 10px 12px 12px; border: 1px solid var(--border); border-radius: 12px; }
 .pf-fxhelp-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
 .pf-fxhelp-row .field { margin-bottom: 0; }
-.pf-fxhelp input[type="date"] { padding-right: 10px; font-size: 0.9375rem; }
+.pf-fxhelp input[type="date"] { padding-right: 10px; font-size: 1rem; }
 .pf-fxhelp .ghost-btn.pf-fxhelp-btn { height: 46px; margin: 0; padding: 0 14px; white-space: nowrap; }
 .pf-fxhelp.is-split .pf-fxhelp-btn { width: 100%; height: 42px; margin-top: 8px; }
 .pf-fxhelp-note { margin: 6px 0 0; line-height: 1.5; }
@@ -1846,7 +1847,7 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
 .pf-fxhelp-head { display: flex; align-items: center; justify-content: space-between; font-size: 0.875rem; }
 .pf-fxhelp-head .text-btn { padding: 4px 0; }
 .pf-fxsplit-row { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) 32px; gap: 6px; align-items: center; margin-top: 10px; }
-.pf-fxsplit-row .input-wrap input { height: 42px; font-size: 0.9375rem; min-width: 0; }
+.pf-fxsplit-row .input-wrap input { height: 42px; font-size: 1rem; min-width: 0; }
 .pf-fxsplit-del { width: 32px; height: 32px; border: 0; border-radius: 50%; background: none; color: var(--text-3); font-size: 1.125rem; cursor: pointer; }
 .pf-fxsplit-del:disabled { opacity: 0.3; cursor: default; }
 .pf-fxsplit-rate { grid-column: 1 / -1; margin-top: -2px; font-size: 0.75rem; color: var(--text-3); text-align: right; padding-right: 38px; }
@@ -1872,7 +1873,7 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
 .pf-paste-guide kbd { padding: 0 4px; border: 1px solid var(--border); border-radius: 4px; font: inherit; font-size: 0.75rem; }
 .pf-paste-text { display: block; width: 100%; margin-top: 8px; padding: 10px 12px; box-sizing: border-box; resize: vertical;
     border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text);
-    font: inherit; font-size: 0.875rem; line-height: 1.5; }
+    font: inherit; font-size: 1rem; line-height: 1.5; }
 .pf-paste-text:focus { outline: none; border-color: var(--primary); }
 .pf-paste-btns { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; margin-top: 8px; }
 .pf-paste-btns .ghost-btn { height: 42px; margin: 0; }
@@ -1888,7 +1889,7 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
 .pf-paste-fields { margin-top: 8px; }
 .pf-paste-fields .field { margin-bottom: 0; }
 .pf-paste-fields { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); }
-.pf-paste-fields .input-wrap input { height: 42px; padding-right: 30px; padding-left: 12px; font-size: 0.9375rem; min-width: 0; }
+.pf-paste-fields .input-wrap input { height: 42px; padding-right: 30px; padding-left: 12px; font-size: 1rem; min-width: 0; }
 .pf-paste-fields .input-wrap.prefix input { padding-left: 26px; }
 /* 미리 보기 줄은 칸이 좁아서 글자를 조금 작게, 달러 칸은 오른쪽 단위 자리를 비워요 (앞자리가 가려지지 않게) */
 .pf-paste-fields .input-wrap input { padding-right: 30px; font-size: 1rem; }
@@ -1907,7 +1908,7 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
 /* 보유 화면 매수일 · 거래 내역 날짜 없는 건의 날짜 */
 .pf-paste-date { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 10px; margin: 10px 0 0; }
 .pf-paste-date .field-label { margin: 0; }
-.pf-paste-date input { height: 38px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; font-size: 0.875rem; }
+.pf-paste-date input { height: 38px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; font-size: 1rem; }
 .pf-paste-date .hint { grid-column: 1 / -1; margin: 0; }
 /* 거래 내역: 계산 결과 · 건별 목록 */
 .pf-paste-sum { margin: 6px 0 0 26px; font-size: 0.875rem; font-weight: 600; color: var(--text); }
@@ -2209,7 +2210,7 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
 .pf-pick-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pf-pick-name input, .pf-etf-check input { width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--primary); }
 .pf-pick li:not(.is-on) .pf-pick-name { color: var(--text-3); font-weight: 500; }
-.pf-pick-qty input { height: 38px; padding-right: 30px; font-size: 0.875rem; }
+.pf-pick-qty input { height: 38px; padding-right: 30px; font-size: 1rem; }
 .pf-pick-qty input:disabled { opacity: .45; }
 .pf-pick-qty .unit { font-size: 0.8125rem; }
 
@@ -2236,7 +2237,7 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
 .pf-realized-row { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 8px; align-items: center; }
 .pf-realized-row .segmented { margin: 0; padding: 3px; }
 .pf-realized-row .segmented button { height: 34px; font-size: 0.8125rem; }
-.pf-realized .input-wrap input { height: 42px; font-size: 0.9375rem; background: var(--surface); }
+.pf-realized .input-wrap input { height: 42px; font-size: 1rem; background: var(--surface); }
 
 .pf-hints { margin: 16px 0 0; padding: 0; list-style: none; }
 .pf-hints li {
@@ -2320,7 +2321,7 @@ p.pf-rebal-warn { margin: 8px 0; font-size: 0.75rem; line-height: 1.5; word-brea
 .pf-mode button { height: 34px; font-size: 0.8125rem; }
 .pf-trade .input-wrap input { height: 46px; font-size: 1rem; }
 .pf-trade .field { margin-bottom: 14px; }
-.pf-trade input[type="date"] { padding-right: 10px; font-size: 0.9375rem; }
+.pf-trade input[type="date"] { padding-right: 10px; font-size: 1rem; }
 .pf-trade .save-btn { height: 46px; margin-top: 8px; }
 .pf-preview { margin: 2px 0 14px; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--surface-2); }
 .pf-preview li { padding: 6px 0; font-size: 0.8125rem; }
@@ -2332,7 +2333,7 @@ p.pf-rebal-warn { margin: 8px 0; font-size: 0.75rem; line-height: 1.5; word-brea
 .pf-log-filter select {
     flex: 1; min-width: 0; height: 36px; padding: 0 8px;
     border: 1px solid var(--border); border-radius: 10px;
-    background: var(--surface-2); color: var(--text); font: inherit; font-size: 0.875rem;
+    background: var(--surface-2); color: var(--text); font: inherit; font-size: 1rem;
 }
 .pf-log-list { margin: 0; padding: 0; list-style: none; }
 .pf-log-list > li { padding: 12px 0; border-top: 1px solid var(--border); }
@@ -2433,7 +2434,7 @@ p.pf-rebal-warn { margin: 8px 0; font-size: 0.75rem; line-height: 1.5; word-brea
 .pf-sector-pick select {
     flex: 1; min-width: 0; height: 36px; padding: 0 8px;
     border: 1px solid var(--border); border-radius: 10px;
-    background: var(--surface); color: var(--text); font: inherit; font-size: 0.875rem; font-weight: 500;
+    background: var(--surface); color: var(--text); font: inherit; font-size: 1rem; font-weight: 500;
 }
 .pf-sector .pf-etf-why { margin-left: 0; }
 
@@ -2455,7 +2456,7 @@ p.pf-rebal-warn { margin: 8px 0; font-size: 0.75rem; line-height: 1.5; word-brea
     width: 100%; margin-top: 12px; padding: 10px;
     border: 1px solid var(--border); border-radius: 10px;
     background: var(--surface-2); color: var(--text);
-    font: 0.8125rem/1.4 ui-monospace, Consolas, monospace; resize: vertical;
+    font: 1rem/1.4 ui-monospace, Consolas, monospace; resize: vertical;
 }
 .confirm-textarea:focus { outline: none; border-color: var(--primary); background: var(--surface); }
 

@@ -49,8 +49,9 @@ const GROUPS = {
     },
     // 미국 국채 금리: 트레이딩뷰 기간 수익률로 그때 금리 되살리기 (그때 = 지금 ÷ (1 + 기간 수익률))
     async treasury() {
-        const res = await scan(TENORS.map(t => t[2]), ['close', 'change_abs', ...UST_PERIODS.map(p => p[1])]);
+        const res = await scan(TENORS.map(t => t[2]), ['close', 'change_abs', 'time', ...UST_PERIODS.map(p => p[1])]);
         const today = new Date();
+        const barTime = res.get('TVC:US10Y')?.time;   // 지금 값이 든 일봉의 날짜 (UTC 0시, 초)
         const at = (row, col) => {
             const c = row?.close;
             if (!(c > 0)) return null;
@@ -58,7 +59,7 @@ const GROUPS = {
             if (col === 'prev') return typeof row.change_abs === 'number' ? c - row.change_abs : null;
             return typeof row[col] === 'number' && row[col] > -100 ? c / (1 + row[col] / 100) : null;
         };
-        return [['지금', 'close', iso(today)], ['전일', 'prev', iso(shiftDays(today, -1))], ...UST_PERIODS.map(([label, col, when]) => [label, col, when(today)])]
+        return [['지금', 'close', iso(today)], ['전일', 'prev', usPrevSession(barTime, today)], ...UST_PERIODS.map(([label, col, when]) => [label, col, when(today)])]
             .map(([label, col, date]) => ({ date, label, r: Object.fromEntries(TENORS.map(([key, , t]) => [key, at(res.get(t), col)])) }))
             .sort((a, b) => a.date.localeCompare(b.date));
     },
@@ -68,6 +69,25 @@ const GROUPS = {
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const shiftDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const shiftMonths = (d, n) => { const x = new Date(d); x.setMonth(x.getMonth() + n); return x; };
+/**
+ * 미국 국채 '전일' 날짜: 트레이딩뷰 전일 종가(close − change_abs)는 지금 일봉의 바로 앞 거래일 값이에요 (한국 달력의 어제가 아니라).
+ * 그래서 지금 일봉 날짜(트레이딩뷰 time 칸)의 바로 앞 평일로 해요. time이 없으면 미국 동부 날짜(주말이면 금요일)로 대신해요.
+ * 미국 공휴일은 따지지 않아요.
+ */
+const usPrevSession = (barTime, now) => {
+    let d;
+    if (typeof barTime === 'number' && barTime > 0) d = new Date(barTime * 1000);
+    else {
+        const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: 'numeric', day: 'numeric' })
+            .formatToParts(now).map(x => [x.type, x.value]));
+        d = new Date(Date.UTC(+p.year, +p.month - 1, +p.day));
+    }
+    const weekend = () => d.getUTCDay() === 0 || d.getUTCDay() === 6;
+    const back = () => { do d.setUTCDate(d.getUTCDate() - 1); while (weekend()); };
+    if (weekend()) back();   // 주말이면 마지막 거래일은 금요일
+    back();
+    return d.toISOString().slice(0, 10);
+};
 const UST_PERIODS = [
     ['1주 전', 'Perf.W', (d) => iso(shiftDays(d, -7))],
     ['1달 전', 'Perf.1M', (d) => iso(shiftMonths(d, -1))],
@@ -86,30 +106,40 @@ const MORE = {
     async upbit(rows) {
         const oldest = rows[0]?.date;
         if (!oldest) return [];
-        // 가장 오래된 날 한국 시간 0시 = 전날 UTC 15시 → 그 전까지
+        // 업비트 일봉은 UTC 0시(한국 시간 오전 9시)에 시작해요. 가장 오래된 날 한국 시간 0시(= 전날 UTC 15시) 전까지면 그 앞 봉부터 받아져요
         const to = new Date(Date.parse(`${oldest}T00:00:00+09:00`)).toISOString().replace('.000', '');
         return upbitRows(await upbitJson(upbitCandles(to)));
     },
 };
 
-/** 날짜 순서로 합치기 (같은 날은 한 번만) */
+/** 날짜 순서로 합치기 (같은 날은 한 번만. 미국 국채 기간 줄은 이름(label)이 다르면 같은 날이어도 둘 다 남겨요) */
 const mergeRows = (a, b) => [...a, ...b]
-    .filter((x, i, all) => all.findIndex(y => y.date === x.date) === i)
+    .filter((x, i, all) => all.findIndex(y => y.date === x.date && y.label === x.label) === i)
     .sort((x, y) => x.date.localeCompare(y.date));
 
 /** 묶음별 상태 { status, rows, at, error, more } (모듈 변수라 화면을 떠났다 와도 남아요) */
 const groups = {};
+/** 받는 중인 묶음마다 끝나면 불러 줄 함수들 (받는 중에 화면을 떠났다 오면 새 화면의 draw가 여기에 더해져요) */
+const waiting = {};
 
 /**
- * 묶음을 받아요 (받는 중이거나 10분 안에 받았으면 건너뛰어요).
+ * 묶음을 받아요 (10분 안에 받았으면 건너뛰어요).
+ * 이미 받는 중이면 새로 요청하지 않고, 그 요청이 끝날 때 onDone도 함께 불러요
+ * (예전에는 그냥 돌아가서, 떠났다 온 화면이 다음 자동 갱신(최대 1분)까지 "불러오는 중…"에 머물렀어요).
  * @param {Function} onDone - 끝나면(성공·실패) 불러요 (화면 다시 그리기)
  */
 export async function loadGroup(name, onDone, force = false) {
     const g = groups[name];
-    if (!isOnline() || g?.status === 'loading') return;
+    if (g?.status === 'loading' || g?.more === 'loading') {
+        waiting[name]?.add(onDone);
+        return;
+    }
+    if (!isOnline()) return;
     if (!force && g?.rows && Date.now() - g.at < KEEP_MS) return;
+    const wait = waiting[name] = new Set([onDone]);
+    const done = () => wait.forEach(fn => fn());
     groups[name] = { ...g, status: 'loading' };
-    onDone();
+    done();
     try {
         const rows = mergeRows(await GROUPS[name](), []);
         if (rows.length < 2) throw new Error('날짜별 값이 모자라요');
@@ -118,7 +148,7 @@ export async function loadGroup(name, onDone, force = false) {
         groups[name] = { ...groups[name], status: 'error', error: err.message };
         console.warn(`[시장 지표] ${name} 날짜별 값:`, err);
     }
-    onDone();
+    done();
     // 먼저 받은 것을 보여준 뒤 더 오래된 날 이어 받기 (실패해도 받은 만큼은 그대로)
     if (groups[name].status === 'ok' && MORE[name]) {
         try {
@@ -128,8 +158,9 @@ export async function loadGroup(name, onDone, force = false) {
             groups[name] = { ...groups[name], more: 'error' };
             console.warn(`[시장 지표] ${name} 더 오래된 값:`, err);
         }
-        onDone();
+        done();
     }
+    if (waiting[name] === wait) delete waiting[name];
 }
 
 /* ---------- 항목 정의 ---------- */
@@ -179,7 +210,7 @@ export const DETAILS = {
     },
 
     'gold': widget('OANDA:XAUUSD', '금 현물(XAU/USD)'),
-    'btc:upbit': { type: 'series', group: 'upbit', pick: (r) => r, fmt: won(0), digits: 0, note: '업비트 일봉 종가 (한국 시간 0시~24시)예요. 오늘 줄은 지금 값이에요.' },
+    'btc:upbit': { type: 'series', group: 'upbit', pick: (r) => r, fmt: won(0), digits: 0, note: '업비트 일봉 종가 (UTC 0시 = 한국 시간 오전 9시부터 다음 날 오전 9시까지)예요. 오늘 줄은 지금 값이에요.' },
     'btc:binance': { type: 'series', group: 'binance', pick: (r) => r, fmt: (v) => `$${fixed(v)}`, digits: 2, note: '바이낸스 일봉 종가 (UTC 0시 = 한국 시간 오전 9시 기준)예요. 오늘 줄은 지금 값이에요.' },
 
     'fut:NQ': widget('OANDA:NAS100USD', '나스닥100 CFD(NAS100)'),
@@ -327,7 +358,7 @@ export function detailHtml(key) {
     if (cfg.type === 'image') {
         const kind = v.kind ?? cfg.kinds[Math.min(1, cfg.kinds.length - 1)][0];
         return `
-            <div class="segmented small mk-tabs" role="tablist" aria-label="차트 종류">
+            <div class="segmented small mk-seg" role="tablist" aria-label="차트 종류">
                 ${cfg.kinds.map(([k, label]) => `<button type="button" role="tab" aria-selected="${k === kind}" data-detail-kind="${k}">${label}</button>`).join('')}
             </div>
             <div class="st-chart">${isOnline()
@@ -355,7 +386,7 @@ export function detailHtml(key) {
         : `${last >= first ? '+' : '−'}${fixed(Math.abs((last / first - 1) * 100))}%`;
     return `
         <div class="mk-detail-head">
-            <div class="segmented small mk-tabs mk-range" role="tablist" aria-label="기간">
+            <div class="segmented small mk-seg mk-range" role="tablist" aria-label="기간">
                 ${RANGES.map(([k, label]) => `<button type="button" role="tab" aria-selected="${k === v.range}" data-detail-range="${k}">${label}</button>`).join('')}
             </div>
             <span class="mk-period ${last > first ? 'tone-up' : last < first ? 'tone-down' : ''}">기간 ${periodChg}</span>

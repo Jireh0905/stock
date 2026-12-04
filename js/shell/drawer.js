@@ -10,7 +10,7 @@ import * as portfolio from '../core/portfolio-store.js';
 import { askConfirm } from '../core/confirm-dialog.js';
 import { eulReul } from '../core/format.js';
 import { downloadPlace } from '../features/portfolio/backup.js';
-import { clearPrices } from '../core/price-history.js';
+import { clearPrices, SYNC_KEY } from '../core/price-history.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -22,10 +22,19 @@ export function closeDrawer() {
     document.body.classList.remove('drawer-open');
 }
 
+/**
+ * 이 기기에 지울 게 있는지: 포트폴리오 + 캡처 글자로 고른 종목 이름(pasteAlias) + 카드 접기 상태(portfolioFold)
+ * + 날짜별 종가를 이어 받은 날(priceSync). 버튼이 지우는 것과 같은 범위예요.
+ */
+function hasAnything() {
+    if (portfolio.hasDeviceData()) return true;
+    try { return localStorage.getItem(SYNC_KEY) != null; } catch { return false; }
+}
+
 /** "기기 저장 데이터 삭제" 버튼: 지울 게 없으면 흐리게 */
 function refreshDeviceBtn() {
     const btn = $('deviceClearBtn');
-    btn.disabled = !portfolio.hasData();
+    btn.disabled = !hasAnything();
     btn.title = btn.disabled ? '이 기기에 저장된 데이터가 없어요' : '';
 }
 
@@ -37,7 +46,7 @@ function refreshDeviceBtn() {
  *                  app.js가 이 탭의 최근 검색 종목·포트폴리오 화면 설정도 지워요)
  */
 export function setupDrawer({ onReset, onDeviceClear }) {
-    $('menuBtn').addEventListener('click', openDrawer);
+    $('menuBtn').addEventListener('click', () => { refreshDeviceBtn(); openDrawer(); });
     $('scrim').addEventListener('click', closeDrawer);
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') closeDrawer();
@@ -52,13 +61,14 @@ export function setupDrawer({ onReset, onDeviceClear }) {
         if (yes) onReset();
     });
     $('deviceClearBtn').addEventListener('click', async () => {
-        if (!portfolio.hasData()) return;
+        if (!hasAnything()) return;
         const n = portfolio.holdingCount();
         const a = portfolio.assetCount();
         const t = portfolio.tradeCount();
         const d = portfolio.getHistory().length;
-        // "7종목, 매매 기록 9개, 자산 추이 기록 94일" (있는 것만). 다 없으면 백업 목록만 남은 경우
-        const what = [n && `${n}종목`, a && `주식 외 자산 ${a}개`, t && `매매 기록 ${t}개`, d && `자산 추이 기록 ${d}일`].filter(Boolean).join(', ') || '백업 기록';
+        // "7종목, 매매 기록 9개, 자산 추이 기록 94일" (있는 것만). 다 없으면 백업 목록·설정만 남은 경우
+        const what = [n && `${n}종목`, a && `주식 외 자산 ${a}개`, t && `매매 기록 ${t}개`, d && `자산 추이 기록 ${d}일`].filter(Boolean).join(', ')
+            || (portfolio.getBackups().length ? '백업 기록' : '설정');
         const yes = await askConfirm({
             files: backupFilesBox(),
             title: '기기 저장 데이터를 지울까요?',
@@ -71,11 +81,13 @@ export function setupDrawer({ onReset, onDeviceClear }) {
         portfolio.clearAll();
         // 날짜별 종가 저장(IndexedDB)과 이어 받은 날도 같이
         clearPrices().catch(() => {});
-        try { localStorage.removeItem('stockTools.priceSync'); } catch { /* 막혀 있으면 그대로 */ }
+        try { localStorage.removeItem(SYNC_KEY); } catch { /* 막혀 있으면 그대로 */ }
         onDeviceClear();
+        refreshDeviceBtn();
     });
     refreshDeviceBtn();
     portfolio.subscribe(refreshDeviceBtn);
+    portfolio.subscribeDevice(refreshDeviceBtn);   // 캡처 이름·카드 접기만 바뀌어도
 }
 
 /**

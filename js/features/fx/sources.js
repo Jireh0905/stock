@@ -181,7 +181,8 @@ export function upbitJson(url) {
 }
 
 /**
- * 비트코인 원화 (업비트). 변화는 오늘 0시(한국 시간) 가격 대비예요.
+ * 비트코인 원화 (업비트). 변화는 업비트 전일 종가(UTC 0시 = 한국 시간 오전 9시) 대비예요.
+ * 그래서 한국 시간 0~9시에는 '어제 오전 9시' 가격과 비교해요.
  */
 export async function loadUpbit() {
     const [t] = await upbitJson('https://api.upbit.com/v1/ticker?markets=KRW-BTC');

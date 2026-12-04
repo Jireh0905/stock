@@ -10,6 +10,8 @@ MFC로 치면 빌드가 실패하면 설치 파일을 만들지 않는 것과 �
   2. index.html 이 부르는 이 사이트의 파일(css, js)이 실제로 있는지
   3. 모든 js 파일의 import 경로(import ... from './x.js', import('./x.js'))가 실제 파일을 가리키는지
   4. js 안에서 불러 쓰는 data/ 파일이 실제로 있는지
+  5. 이름 있는 import(import { a, b } from './x.js', import x from './x.js')의 이름을 그 파일이 실제로 export하는지
+     (export function/const/let/class, export { ... }, export default 를 글자로 찾아요. export * 가 있는 파일은 건너뛰어요)
 JS 문법 검사는 GitHub 서버의 Node로 따로 해요 (이 PC에는 Node가 없어서 여기서는 안 해요).
 파이썬 기본 기능만 써요 (설치할 것 없음).
 """
@@ -99,6 +101,48 @@ def check_index():
 
 IMPORT_RE = re.compile(r'''(?:\bimport\s*\(\s*|\bfrom\s*|\bimport\s+)(['"])([^'"]+)\1''')
 DATA_RE = re.compile(r'''(['"`])(data/[\w./-]+\.json)\1''')
+# import 이름 짝 검사용: import 앞부분(이름들)과 경로
+NAMED_IMPORT_RE = re.compile(r'''\bimport\s+([\w$\s,{}*]+?)\s+from\s*(['"])([^'"]+)\2''')
+EXPORT_DECL_RE = re.compile(r'''\bexport\s+(?:async\s+)?(?:function\s*\*?|class|const|let|var)\s+([A-Za-z_$][\w$]*)''')
+EXPORT_LIST_RE = re.compile(r'''\bexport\s*\{([^}]*)\}''')
+
+_exports_cache = {}
+
+
+def exports_of(path):
+    """그 파일이 export하는 이름들 (export * 가 있거나 const 여러 개를 한 줄에 export하면 None = 검사 안 함)"""
+    if path not in _exports_cache:
+        src = strip_comments(read(path))
+        if re.search(r'\bexport\s*\*', src) or re.search(r'\bexport\s+(?:const|let|var)\s*[\[{]', src):
+            _exports_cache[path] = None
+        else:
+            names = set(EXPORT_DECL_RE.findall(src))
+            for group in EXPORT_LIST_RE.findall(src):
+                for part in group.split(','):
+                    words = part.split()
+                    if words:
+                        names.add(words[-1])   # a as b → b
+            if re.search(r'\bexport\s+default\b', src):
+                names.add('default')
+            _exports_cache[path] = names
+    return _exports_cache[path]
+
+
+def imported_names(clause):
+    """import 앞부분에서 가져오는 이름들: 'a, { b, c as d }' → ['default', 'b', 'c'] (* as ns 는 빼요)"""
+    names = []
+    m = re.search(r'\{([^}]*)\}', clause)
+    if m:
+        for part in m.group(1).split(','):
+            words = part.split()
+            if words:
+                names.append(words[0])   # a as b → a
+        clause = clause[:m.start()] + clause[m.end():]
+    for part in clause.split(','):
+        part = part.strip()
+        if part and not part.startswith('*'):
+            names.append('default')
+    return names
 
 
 def check_js():
@@ -120,6 +164,19 @@ def check_js():
             for _, data in DATA_RE.findall(src):
                 if not os.path.isfile(os.path.join(ROOT, data)):
                     errors.append(f'{rel(path)}: 없는 data 파일을 불러요 → {data}')
+            for clause, _, spec in NAMED_IMPORT_RE.findall(src):
+                target = os.path.normpath(os.path.join(folder, spec))
+                if not spec.startswith('.') or not os.path.isfile(target):
+                    continue   # 위에서 이미 오류로 적었어요
+                have = exports_of(target)
+                if have is None:
+                    continue
+                for name in imported_names(clause):
+                    if name not in have:
+                        if name == 'default':
+                            errors.append(f'{rel(path)}: {spec} 에 export default가 없어요')
+                        else:
+                            errors.append(f"{rel(path)}: {spec} 은(는) '{name}'을(를) export하지 않아요")
     return count
 
 

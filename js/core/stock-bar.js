@@ -44,12 +44,12 @@ function pickedHtml(s) {
             const tone = s.change > 0 ? 'tone-up' : s.change < 0 ? 'tone-down' : '';
             const arrow = s.change > 0 ? '▲' : s.change < 0 ? '▼' : '–';
             return `<span class="sb-price">${priceText} <span class="${tone}">${arrow}${fixed(Math.abs(s.rate))}%</span>
-                <small>${clockTime(new Date(s.time))}${s.delay ? ` · ${s.delay}` : ''}</small></span>`;
+                <small>${clockTime(new Date(s.time))}${s.delay ? ` · ${escapeHtml(s.delay)}` : ''}</small></span>`;
         })();
     return `
         <div class="sb-picked">
             <div class="sb-info">
-                <span class="sb-name"><b>${escapeHtml(s.name)}</b><small>${s.code}</small></span>
+                <span class="sb-name"><b>${escapeHtml(s.name)}</b><small>${escapeHtml(s.code)}</small></span>
                 ${priceHtml}
             </div>
             <button type="button" class="mini-btn sb-refresh" data-sb-refresh data-needs-net ${isOnline() ? '' : 'disabled'}

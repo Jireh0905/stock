@@ -98,8 +98,9 @@ export function today() {
 export function realizedOf(trades, year) {
     const sells = trades.filter(t => t.side === 'sell' && (year === 'all' || t.date?.startsWith(year)));
     return {
-        kr: sells.filter(t => t.kind === 'kr').reduce((n, t) => n + (t.realized ?? 0), 0),
-        us: sells.filter(t => t.kind === 'us').reduce((n, t) => n + (t.realized ?? 0), 0),
+        // 숫자로 바꿔 더해요 (글자가 섞이면 이어 붙여져서 합계가 "0123…"이 돼요)
+        kr: sells.filter(t => t.kind === 'kr').reduce((n, t) => n + (Number(t.realized) || 0), 0),
+        us: sells.filter(t => t.kind === 'us').reduce((n, t) => n + (Number(t.realized) || 0), 0),
         sells: sells.length,
     };
 }

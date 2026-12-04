@@ -11,7 +11,7 @@
  * [사고팔기]
  *   총액 T = 지금 평가금액 합 + 추가 입금
  *   목표금액 = T × 목표 %,  차이 = 목표금액 − 지금 금액,  수량 = 차이 ÷ (현재가 × 환율)
- *   국내는 정수로 반올림, 미국은 정수(처음 값) 또는 소수 넷째 자리. 목표 0%는 전량 매도.
+ *   국내는 정수로 반올림, 미국은 정수(처음 값) 또는 소수 넷째 자리. 목표 0%는 허용 범위와 상관없이 전량 매도.
  *   허용 범위: |지금 금액 ÷ T − 목표 %|가 허용 범위(%p) 안이면 "그대로" (자잘한 매매를 막아요)
  *   시세를 못 받은 항목은 "그대로" (평단으로 평가된 값이라 사고팔 수량을 믿을 수 없어요)
  *   그대로 둔 항목과 반올림 때문에 생기는 차액은 "남는 돈 / 모자란 돈"으로 보여줘요.
@@ -129,10 +129,15 @@ export function rebalance(base, targets, opt) {
 function tradeTo(lines, T, tol, usFrac) {
     for (const l of lines) {
         if (l.noQuote) { l.hold = 'noquote'; continue; }
+        // 목표 0% = 전량 매도: 허용 범위보다 먼저 봐요 (비중 0.8%에 허용 1%p여도 "그대로"가 아니라 다 팔아요)
+        if (l.target === 0) {
+            if (l.kind === 'asset') l.amount = -l.value;
+            else { l.qty = -l.own; l.amount = l.qty * l.unit; }
+            continue;
+        }
         if (tol > 0 && Math.abs((l.value / T) * 100 - l.target) <= tol + 1e-9) { l.hold = 'tol'; continue; }
         const diff = (l.target / 100) * T - l.value;
         if (l.kind === 'asset') { l.amount = diff; continue; }
-        if (l.target === 0) { l.qty = -l.own; l.amount = l.qty * l.unit; continue; }   // 전량 매도
         const raw = diff / l.unit;
         let q = intOf(l, usFrac) ? Math.round(raw) : q4(raw);
         if (q < 0) q = Math.max(q, -l.own);

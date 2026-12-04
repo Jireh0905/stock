@@ -61,7 +61,7 @@ function linesHtml(lines) {
             : (l.noData ? '배당 자료를 받는 중' : '최근 1년 배당 없음');
         return `
             <li>
-                <button type="button" class="pf-div-row" data-open-stock="${h.id}">
+                <button type="button" class="pf-div-row" data-open-stock="${escapeHtml(h.id)}">
                     <span class="pf-div-l">
                         <span class="pf-name">${kindTag(h.kind)}${escapeHtml(h.name)}</span>
                         <span class="pf-meta">${l.annual > 0 ? `1년 ${per} × ${qtyText(h.qty)}주 · ` : ''}${meta}</span>

@@ -6,6 +6,7 @@
  * 거래 내역으로 채운 기록(est) 중 기준점을 이은 추정은 옅은 잔 점선, 실제 종가로 채운 날은 실선(점은 속이 빈 점)으로 그려요.
  */
 import { won } from '../../core/format.js';
+import { escapeHtml } from '../../core/stock-search.js';
 import { MODES, RANGES, statsOf, pointsOf } from './history.js';
 import { shortKrw, signedKrw } from './view.js';
 import { foldTitle } from './fold.js';
@@ -129,7 +130,7 @@ function fillHtml(st) {
             ${st.canFill ? `<button type="button" class="mini-btn" data-hist-fill data-needs-net ${loading ? 'disabled' : ''}>${loading ? '채우는 중…' : st.estCount ? '거래 내역으로 다시 채우기' : '거래 내역으로 과거 채우기'}</button>` : ''}
             ${st.estCount ? `<button type="button" class="mini-btn" data-hist-clear-est ${loading ? 'disabled' : ''}>채운 기록 지우기 (${st.estCount}일)</button>` : ''}
         </div>
-        ${f.note ? `<p class="pf-foot-note${f.status === 'error' ? ' is-warn' : ''}">${f.note}</p>` : ''}
+        ${f.note ? `<p class="pf-foot-note${f.status === 'error' ? ' is-warn' : ''}">${escapeHtml(f.note)}</p>` : ''}
         ${!st.estCount && !f.note && st.canFill ? '<p class="pf-foot-note">매매 기록이 있으면, 앱을 쓰기 전 날도 그때 담았던 것처럼 추정해서 채워 볼 수 있어요.</p>' : ''}`;
 }
 

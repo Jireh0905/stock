@@ -23,7 +23,7 @@ const GUIDE = `
     <p class="hint"><b>보유 화면</b>: 토스 "내 투자"처럼 이름 · 수량(N주) · 평가금액 · 손익(%)이 보이는 화면. 미국 종목은 <b>달러로 보기</b> 화면이 정확해요.<br>
         <b>거래 내역</b>: 날짜 · 매수/매도 · 수량 · 금액이 보이는 화면이면 건마다 읽어서 수량·평단을 계산하고 실제 날짜로 매매 기록에 남겨요.<br>
         <b>내 기타 투자</b>: 토스 "내 기타 투자"처럼 수량 없이 이름 · 평가금액 · 손익(%)인 펀드·CMA는 <b>주식 외 자산</b>으로 담겨요 (원금 = 평가금액 − 손익).<br>
-        여러 장이면 이어서 붙여 넣어도 돼요 (겹친 종목·건은 하나만). 붙인 글자는 이 기기 밖으로 보내지 않아요.</p>`;
+        여러 장이면 이어서 붙여 넣어도 돼요 (겹친 종목은 하나만, 똑같은 거래는 하나만 체크해 둬요). 붙인 글자는 이 기기 밖으로 보내지 않아요.</p>`;
 
 /**
  * @param {{ open, text, rows, note, target, mode, date }} paste - index.js의 상태 (mode: 'hold' 보유 화면 | 'trade' 거래 내역)
@@ -210,7 +210,7 @@ function tradeRowHtml(r) {
                     <span class="pf-rec-qty">${qtyText(x.qty)}주</span>
                     <span class="pf-rec-amt">${amtOf(x.cur, x.amt)}</span>
                 </label>
-                <small>1주 ${priceOf(kind, x.unit)}${x.dup ? ' · 매매 기록에 이미 있어요' : ''}</small>
+                <small>1주 ${priceOf(kind, x.unit)}${x.dup ? ' · 매매 기록에 이미 있어요' : ''}${x.overlap && !x.dup ? ' · 위와 똑같은 건 (캡처가 겹쳤으면 그대로, 진짜 두 번 거래했으면 체크)' : ''}</small>
             </li>`;
     }).join('');
     let status = '';

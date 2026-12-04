@@ -18,8 +18,9 @@ const krw = (n) => `${won(n)}원`;
 const signedKrw = (n) => `${sgn(n)}${won(Math.abs(n))}원`;
 const pct = (n) => `${n > 0.004 ? '+' : n < -0.004 ? minus : ''}${Math.abs(n).toFixed(2)}%`;
 const tone = (n) => (Math.round(n) > 0 ? 'up' : Math.round(n) < 0 ? 'down' : 'flat');
-const num = (n) => n.toLocaleString('ko-KR', { maximumFractionDigits: 8 });
-const dateText = (s) => s.replace(/-/g, '.');
+// 백업에서 온 값도 그리니까 숫자는 Number로, 글자는 escapeHtml로 (백업 검사가 막지만 한 번 더)
+const num = (n) => Number(n).toLocaleString('ko-KR', { maximumFractionDigits: 8 });
+const dateText = (s) => escapeHtml(String(s ?? '').replace(/-/g, '.'));
 
 /** 꼬리표 (펀드·CMA·채권·예금·적금·금·코인) */
 const tagOf = (r) => `<span class="ss-tag is-asset">${escapeHtml(r.a.type === 'saving' ? '적금' : r.a.type === 'deposit' ? '예금' : r.group)}</span>`;
@@ -36,9 +37,9 @@ function metaOf(r) {
             r.noQuote ? '현재 — <span class="pf-noquote">시세 없음</span>' : `현재 ${wonPrecise(r.price)}원 (업비트)`];
     }
     if (a.type === 'deposit' || a.type === 'saving') {
-        const head = a.type === 'deposit' ? `원금 ${krw(a.principal)}` : `월 ${krw(a.monthly)} × ${a.months}개월`;
+        const head = a.type === 'deposit' ? `원금 ${krw(a.principal)}` : `월 ${krw(a.monthly)} × ${num(a.months)}개월`;
         const tail = r.matured ? `<b>만기 지남</b> (${dateText(r.end)})` : `만기 ${dateText(r.end)}`;
-        return [`${head} · 연 ${a.rate}%${a.comp === 'monthly' ? ' 월복리' : ''}`, `${tail} · 쌓인 이자 ${krw(Math.round(r.interest - r.tax))} (세후)`];
+        return [`${head} · 연 ${num(a.rate)}%${a.comp === 'monthly' ? ' 월복리' : ''}`, `${tail} · 쌓인 이자 ${krw(Math.round(r.interest - r.tax))} (세후)`];
     }
     const usd = a.cur === 'usd';
     const money = (n) => (usd ? `$${dollars(n)}` : krw(n));
@@ -50,8 +51,8 @@ function itemHtml(r, open, body, total) {
     const [m1, m2] = metaOf(r);
     const w = total > 0 ? (r.valueKrw / total) * 100 : 0;
     return `
-        <li class="pf-item${open ? ' is-open' : ''}" data-asset="${r.a.id}">
-            <button type="button" class="pf-row" data-asset-toggle="${r.a.id}" aria-expanded="${open}">
+        <li class="pf-item${open ? ' is-open' : ''}" data-asset="${escapeHtml(r.a.id)}">
+            <button type="button" class="pf-row" data-asset-toggle="${escapeHtml(r.a.id)}" aria-expanded="${open}">
                 <span class="pf-row-l">
                     <span class="pf-name">${tagOf(r)}${escapeHtml(r.a.name)}</span>
                     <span class="pf-meta">${m1}</span>
@@ -69,11 +70,17 @@ function itemHtml(r, open, body, total) {
 
 /**
  * @param {{ rows, total }} av - assets.js evaluateAssets 결과
- * @param {{ openId, form: string, total: number, newOpen: boolean }} opt
+ * @param {{ openId, form: string, total: number, newOpen: boolean, order?: string[] }} opt
  *   form: 펼친 칸(또는 새로 담기 칸) HTML · total: 전체(주식 + 주식 외) 평가금액 (비중)
+ *   order: 고치기 칸을 연 동안 지킬 순서(자산 id). 없으면 금액순이에요.
+ *   (고치는 중에 시세가 와서 금액순이 바뀌면 열린 칸이 다른 자리로 다시 만들어져 커서를 잃어서, 연 순간의 순서를 지켜요)
  */
-export function assetsHtml(av, { openId, form, total, newOpen }) {
+export function assetsHtml(av, { openId, form, total, newOpen, order }) {
     const rows = [...av.rows].sort((a, b) => b.valueKrw - a.valueKrw);
+    if (order) {
+        const at = (r) => { const i = order.indexOf(r.a.id); return i < 0 ? order.length : i; };
+        rows.sort((a, b) => at(a) - at(b));   // 정렬은 안정적이라 order에 없는 것(새로 생긴 것)은 금액순으로 뒤에
+    }
     const t = av.total;
     return `
         <section class="card pf-list pf-assets">

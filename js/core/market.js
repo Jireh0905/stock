@@ -189,14 +189,53 @@ export async function fetchTodayFx() {
 /* ---------- 국내/해외 선택 버튼 + 기준 환율 ---------- */
 
 /**
+ * '오늘 환율'을 받는 중인지. 받는 동안 다른 화면으로 옮겨도 새 화면의 버튼이 "불러오는 중…"으로 보이게 모듈에 둬요.
+ * 받은 환율은 그때 화면에 있는 줄(liveBar)을 그린 화면의 onFx(liveOnFx)로 넘겨요.
+ * (예전에는 버튼을 누른 화면에 넘겨서, 그 사이 다른 계산기로 옮기면 새 화면의 표시 환율과 계산 환율이 달라졌어요)
+ */
+let fxFetching = false;
+let liveBar = null;
+let liveOnFx = null;
+
+/** 기준 환율 출처 글자: "11/12 기준" (오늘 환율) / "직접 입력" */
+function fxSrcText() {
+    const src = getFxSource();
+    return src ? `${src.date.slice(5).replace('-', '/')} 기준` : '직접 입력';
+}
+
+/** [오늘 환율] 버튼을 지금 상태(받는 중인지·연결)에 맞게 */
+function paintFetchBtn(btn) {
+    if (!btn) return;
+    btn.toggleAttribute('data-busy', fxFetching); // 불러오는 중에 연결이 돌아와도 다시 켜지지 않게 (app.js applyNetwork)
+    btn.disabled = fxFetching || !isOnline();
+    btn.textContent = fxFetching ? '불러오는 중…' : '오늘 환율';
+}
+
+/**
+ * 기준 환율이 바뀐 뒤 국내/해외 줄을 다시 그리지 않고 바뀐 곳만 고쳐요 (환율 칸 값·출처 글자·[오늘 환율] 버튼).
+ * 줄을 통째로 바꾸면, 환율 칸을 고친 직후 누른 [국내/해외]·[오늘 환율]의 첫 클릭이 사라져요
+ * (칸을 벗어나는 순간 change → 줄 다시 그리기 → 누르던 버튼이 없어져서 click이 안 생겨요).
+ * @param {HTMLElement} container - renderMarketBar로 그린 줄
+ */
+export function refreshMarketBar(container) {
+    const input = container.querySelector('[data-fx-rate]');
+    if (!input) return; // 국내 줄에는 환율 칸이 없어요
+    input.value = wonPrecise(getFx());
+    container.querySelector('[data-fx-src]').textContent = fxSrcText();
+    paintFetchBtn(container.querySelector('[data-fx-fetch]'));
+}
+
+/**
  * 계산기 맨 위의 [국내 주식 | 해외 주식] 버튼 줄. 해외면 아래에 "기준 환율" 한 줄을 더 그려요.
  * @param {HTMLElement} container
  * @param {string} market - 지금 시장
  * @param {(market: string) => void} onChange - 국내/해외를 바꿨을 때
  * @param {(rate: number, date: string | null) => void} onFx - 기준 환율을 바꿨을 때 (불러왔으면 date)
+ *   onFx는 줄을 다시 그리지 말고 refreshMarketBar(container)로 바뀐 곳만 고쳐요.
  */
 export function renderMarketBar(container, market, onChange, onFx) {
-    const src = getFxSource();
+    liveBar = container;
+    liveOnFx = onFx;
     container.className = 'market-bar';
     container.innerHTML = `
         <div class="segmented" role="tablist" aria-label="주식 종류">
@@ -207,28 +246,33 @@ export function renderMarketBar(container, market, onChange, onFx) {
         <div class="fx-line">
             <span class="fx-line-label">기준 환율</span>
             <span class="input-wrap fx-line-input"><input data-fx-rate inputmode="decimal" value="${wonPrecise(getFx())}" autocomplete="off" aria-label="기준 환율 (원)"><span class="unit">원</span></span>
-            <button type="button" class="mini-btn" data-fx-fetch data-needs-net ${isOnline() ? '' : 'disabled'}>오늘 환율</button>
-            <span class="fx-line-src" data-fx-src>${src ? `${src.date.slice(5).replace('-', '/')} 기준` : '직접 입력'}</span>
+            <button type="button" class="mini-btn" data-fx-fetch data-needs-net>오늘 환율</button>
+            <span class="fx-line-src" data-fx-src>${fxSrcText()}</span>
             <span class="fx-line-src net-note">연결 없음</span>
         </div>` : ''}`;
+    paintFetchBtn(container.querySelector('[data-fx-fetch]')); // 다른 화면에서 받는 중이면 "불러오는 중…"으로
 
     container.addEventListener('click', async (e) => {
         const btn = e.target.closest('[data-market]');
         if (btn && btn.dataset.market !== market) onChange(btn.dataset.market);
 
         const fetchBtn = e.target.closest('[data-fx-fetch]');
-        if (fetchBtn) {
-            fetchBtn.disabled = true;
-            fetchBtn.toggleAttribute('data-busy', true); // 불러오는 중에 연결이 돌아와도 다시 켜지지 않게
-            fetchBtn.textContent = '불러오는 중…';
+        if (fetchBtn && !fxFetching) {
+            fxFetching = true;
+            paintFetchBtn(fetchBtn);
+            let got = null;
             try {
-                const { rate, date } = await fetchTodayFx();
-                onFx(Math.round(rate * 100) / 100, date);
+                got = await fetchTodayFx();
             } catch (err) {
-                fetchBtn.removeAttribute('data-busy');
-                fetchBtn.disabled = !isOnline();
-                fetchBtn.textContent = '오늘 환율';
-                container.querySelector('[data-fx-src]').textContent = '불러오지 못했어요';
+                // 아래에서 "불러오지 못했어요"로 알려요
+            }
+            fxFetching = false;
+            // 받는 사이 화면을 옮겼을 수 있어서, 이 줄이 아니라 지금 화면의 줄·onFx에 알려요
+            if (got) {
+                liveOnFx?.(Math.round(got.rate * 100) / 100, got.date); // onFx가 refreshMarketBar로 버튼도 되돌려요
+            } else if (liveBar?.isConnected) {
+                refreshMarketBar(liveBar);
+                liveBar.querySelector('[data-fx-src]')?.replaceChildren('불러오지 못했어요');
             }
         }
     });

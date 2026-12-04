@@ -2,7 +2,7 @@
  * app.js — 앱의 시작점 (MFC의 CMainFrame 역할)
  *
  * 하는 일:
- *  1. 라우터: 주소 뒤의 #/average 같은 부분을 보고 어떤 화면을 그릴지 정해요.
+ *  1. 라우터: 주소 뒤의 #/split 같은 부분을 보고 어떤 화면을 그릴지 정해요.
  *     → 페이지는 index.html 하나뿐이고, 가운데 <main>의 내용만 바꿔 끼워요 (SPA).
  *  2. 공통 틀 연결: 왼쪽 메뉴, 상단 바, 기록 시트
  *  3. 각 기능에 저장 도구(ctx)를 넘겨주기 → 기능은 저장 방식(sessionStorage)을 몰라도 돼요.
@@ -21,7 +21,7 @@ import { setupHistorySheet, renderHistory, closeSheet } from './shell/history-sh
 import * as session from './core/session.js';
 import { showToast } from './core/toast.js';
 import { askConfirm } from './core/confirm-dialog.js';
-import { renderMarketBar, MARKETS, isGlobal, useRate } from './core/market.js';
+import { renderMarketBar, refreshMarketBar, MARKETS, isGlobal, useRate } from './core/market.js';
 import { setupMoneyInputs } from './core/money-input.js';
 import { renderStockBar } from './core/stock-bar.js';
 import { holdResultHeight } from './core/hold-height.js';
@@ -61,7 +61,7 @@ function findRoute() {
 
 /**
  * 주소에 맞는 화면을 그려요
- * @param {{ keepScroll?: boolean }} [options] - keepScroll: 같은 화면을 다시 그릴 때 스크롤 위치 유지 ([$ | 원], 기준 환율)
+ * @param {{ keepScroll?: boolean }} [options] - keepScroll: 같은 화면을 다시 그릴 때 스크롤 위치 유지 ([$ | 원])
  */
 function render({ keepScroll = false } = {}) {
     const scrollY = window.scrollY;
@@ -88,7 +88,7 @@ function render({ keepScroll = false } = {}) {
         let stockBar = null;   // 종목 검색 줄 자리 (stockFill이 있는 계산기만)
         // 국내/해외를 쓰는 기능: 맨 위에 선택 버튼, 그 아래에 기능 화면
         if (current.markets) {
-            let bar = document.createElement('div');
+            const bar = document.createElement('div');
             if (current.stockFill) stockBar = document.createElement('div');
             root = document.createElement('div');
             page.append(...[bar, stockBar, root].filter(Boolean));
@@ -100,25 +100,23 @@ function render({ keepScroll = false } = {}) {
             /**
              * 기준 환율이 바뀌면(직접 입력·오늘 환율): 화면 전체를 다시 그리지 않아요.
              * 예전에는 전체를 다시 그려서, 환율을 고친 뒤 바로 누른 칸이나 오늘 환율을 기다리며 치던 칸이 사라졌어요
-             * (휴대폰에서는 키보드가 닫혀요). 지금은 맨 위 줄만 새로 그리고, 계산기에는 다시 계산하라고 알려요.
+             * (휴대폰에서는 키보드가 닫혀요). 맨 위 줄도 통째로 바꾸지 않고 바뀐 곳만 고쳐요 (core/market.js refreshMarketBar.
+             * 통째로 바꾸면 환율 칸을 고친 직후 누른 [국내/해외]·[오늘 환율]의 첫 클릭이 사라져요). 계산기에는 다시 계산하라고 알려요.
+             * 환율은 언제나 session 한 곳에 두고, 표시(줄)와 계산(계산기)은 둘 다 그 값을 다시 읽어요.
              */
             const onFx = (rate, date) => {
                 session.setFx(rate, date);
-                drawBar();
-                applyNetwork();             // 새로 그린 [오늘 환율] 버튼도 지금 연결 상태에 맞게
-                recalcWithNewFx(viewRoot);
+                // '오늘 환율'을 받는 사이 홈 등으로 떠났으면 이 화면은 이미 없어요. 저장만 하고, 다음에 그리는 화면이 새 환율을 읽어요
+                // (다른 계산기로 옮겼으면 core/market.js가 그 화면의 onFx를 불러요)
+                if (viewRoot.isConnected) {
+                    refreshMarketBar(bar);
+                    recalcWithNewFx(viewRoot);
+                }
                 showToast(date
                     ? `${date.slice(5).replace('-', '/')} 환율 ${rate.toLocaleString('ko-KR')}원을 넣었어요`
                     : '기준 환율을 바꿨어요');
             };
-            // 국내/해외 줄 그리기 (다시 그릴 때는 새 요소로 바꿔 끼워요. 같은 요소에 그리면 이벤트가 두 번 붙어서)
-            function drawBar() {
-                const fresh = document.createElement('div');
-                renderMarketBar(fresh, session.getMarket(), onMarket, onFx);
-                bar.replaceWith(fresh);
-                bar = fresh;
-            }
-            drawBar();
+            renderMarketBar(bar, session.getMarket(), onMarket, onFx);
         }
         useRate(null); // 원화 환산 환율은 기준 환율에서 시작 (기능이 자기 환율을 정하면 바꿔요)
         current.mount(root, createContext(current, received));
@@ -357,7 +355,7 @@ setupDrawer({
         showToast('모두 초기화했어요');
     },
     onDeviceClear: () => {
-        session.forgetPortfolioTraces();   // 이 탭의 최근 검색 종목·포트폴리오 화면 설정도 함께
+        session.forgetPortfolioTraces();   // 이 탭의 최근 검색 종목·계산기 위 종목 줄·포트폴리오 화면 설정도 함께
         render();
         showToast('기기 저장 데이터를 지웠어요');
     },

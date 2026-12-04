@@ -22,6 +22,7 @@
   { "updated": "...", "items": [["AAPL", "애플", "Apple Inc.", "NASDAQ", "S"], ...] }   S = 주식, E = ETF
 """
 import html
+import importlib.util
 import json
 import os
 import re
@@ -32,6 +33,18 @@ from datetime import date
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'data', 'stocks.json')
+
+
+def site_min_items():
+    """배포 검사(tools/check-site.py)의 MIN_ITEMS를 그대로 읽어요. 기준을 한 곳에서만 고치려고요.
+    이보다 적은 목록을 저장하면 그 검사에 걸려 모든 배포가 막혀요."""
+    spec = importlib.util.spec_from_file_location('check_site', os.path.join(ROOT, 'tools', 'check-site.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.MIN_ITEMS
+
+
+MIN_ITEMS = site_min_items()
 UA = {'User-Agent': 'Mozilla/5.0'}
 
 KIND = 'https://kind.krx.co.kr/corpgeneral/corpList.do?method=download&searchType=13&marketType={}'
@@ -126,6 +139,9 @@ def update_kr():
     # 시가총액 큰 순서로 (검색에서 같은 순위면 파일 앞쪽 = 큰 회사가 먼저 나와요)
     caps = market_caps([i[0] for i in items])
     items.sort(key=lambda i: -caps.get(i[0], 0))
+    # 마지막 확인: 배포 검사 기준보다 적으면 덮어쓰지 않고 실패로 끝내요 (Actions도 커밋하지 않아요)
+    if len(items) < MIN_ITEMS['data/stocks.json']:
+        sys.exit(f'국내 목록이 너무 적어요 (모두 {len(items)}개 < {MIN_ITEMS["data/stocks.json"]}). 파일을 바꾸지 않았어요.')
     write_list(OUT, items)
     print(f'{OUT}: 코스피 {len(kospi)}, 코스닥 {len(kosdaq)}, ETF {len(etf)} → 모두 {len(items)}개')
 
@@ -195,6 +211,11 @@ def update_us():
     etf_items = [[d[0], '', d[1], d[2], 'E'] for d in (row['d'] for row in etfs) if d[0] not in have]
     items += etf_items
 
+    # 마지막 확인: 트레이딩뷰 거래소 확인이 비면 ETF만 남은 목록이 돼요.
+    # 주식이 너무 적거나 배포 검사 기준보다 적으면 덮어쓰지 않고 실패로 끝내요 (Actions도 커밋하지 않아요)
+    stock_count = len(items) - len(etf_items)
+    if stock_count < 1000 or len(items) < MIN_ITEMS['data/us-stocks.json']:
+        sys.exit(f'미국 목록이 너무 적어요 (주식 {stock_count}, ETF {len(etf_items)}, 모두 {len(items)}개). 파일을 바꾸지 않았어요.')
     write_list(US_OUT, items)
     print(f'{US_OUT}: 주식 {len(items) - len(etf_items)}, ETF {len(etf_items)} → 모두 {len(items)}개')
 

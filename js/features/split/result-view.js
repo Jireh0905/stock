@@ -2,7 +2,7 @@
  * split/result-view.js — 분할 매매 결과 카드 그리기 (계산은 하지 않고 보여주기만)
  */
 import { won, signedWon } from '../../core/format.js';
-import { price, money, signedMoney, bigMoney, isGlobal, krwLine, usdLine, fxToggle } from '../../core/market.js';
+import { price, money, signedMoney, bigMoney, isGlobal, isKrwView, krwLine, usdLine, fxToggle } from '../../core/market.js';
 import { fxSplitHtml, fxHintHtml } from '../../core/fx-split.js';
 
 /** 등락률 글자: 10 → "+10.0%" */
@@ -92,22 +92,38 @@ export function renderBuyResult(el, r, market, { onSave, onSendToTarget, onSendT
 
 /* ---------- 분할 매도 ---------- */
 
-/** 남은 주식 블록: 증권사 평단(그대로) vs 실질 단가 */
-function remainBlock(r, market) {
+/**
+ * 남은 주식 블록: 증권사 평단(그대로) vs 실질 단가
+ * @param {boolean} [krwView] - 해외 [원] 보기 + 환율 있음: 넣은 돈은 매수 시 환율, 받은 돈은 매도 시 환율로 바꿔 원화로 계산해요
+ */
+function remainBlock(r, market, krwView = false) {
     if (r.remainQty === 0) return ''; // 다 팔면 손익 합계가 전부라 따로 보여줄 게 없어요
+    let { avgPrice: avg, recovered, surplus, effective } = r;
+    let amount = (n) => money(n, market);
+    let avgText = price(r.avgPrice, market);
+    if (krwView) {
+        const invested = r.invested * r.rateBuy;
+        const received = r.received * r.rateSell;
+        avg = r.avgPrice * r.rateBuy;
+        recovered = received >= invested;
+        surplus = received - invested;
+        effective = (invested - received) / r.remainQty;
+        amount = (n) => `${won(n)}원`;
+        avgText = amount(avg);
+    }
     const taxNote = isGlobal(market) ? ' (양도세 전)' : '';
-    const value = r.recovered
+    const value = recovered
         ? `<li><span>실질 단가</span><span class="tone-ok">원금 회수 완료</span></li>`
-        : `<li><span>실질 단가${taxNote}</span><span>${money(r.effective, market)}</span></li>
-           <li class="sub"><span>(넣은 돈 − 받은 돈) ÷ ${won(r.remainQty)}주</span><span>${signedPercent((r.effective / r.avgPrice - 1) * 100)}</span></li>`;
-    const note = r.recovered
-        ? `<p class="note">받은 돈이 처음 넣은 돈보다 ${money(r.surplus, market)} 많아요. 남은 ${won(r.remainQty)}주는 모두 수익이에요.</p>`
+        : `<li><span>실질 단가${taxNote}</span><span>${amount(effective)}</span></li>
+           <li class="sub"><span>(넣은 돈 − 받은 돈) ÷ ${won(r.remainQty)}주</span><span>${signedPercent((effective / avg - 1) * 100)}</span></li>`;
+    const note = recovered
+        ? `<p class="note">받은 돈이 처음 넣은 돈보다 ${amount(surplus)} 많아요. 남은 ${won(r.remainQty)}주는 모두 수익이에요.</p>`
         : `<p class="note">증권사 앱의 평단은 팔아도 그대로예요. 하지만 판 돈만큼 원금을 회수했으니,
-              남은 주식에 실제로 묶인 돈은 1주에 ${money(r.effective, market)}이에요.</p>`;
+              남은 주식에 실제로 묶인 돈은 1주에 ${amount(effective)}이에요.</p>`;
     return `
         <h3 class="sub-title">남은 ${won(r.remainQty)}주</h3>
         <ul class="rows rows-tight">
-            <li><span>증권사 평단 (그대로)</span><span>${price(r.avgPrice, market)}</span></li>
+            <li><span>증권사 평단 (그대로)</span><span>${avgText}</span></li>
             ${value}
         </ul>
         ${note}`;
@@ -155,6 +171,15 @@ export function renderSellResult(el, r, market, { onSave }) {
     }
 
     const global = isGlobal(market);
+    // 해외 [원] 보기(환율 있음): 받는 돈 쪽(매도 금액·수수료·받는 돈)은 매도 시 환율(index.js useRate),
+    // 원가 쪽(판 주식의 원가·평단)은 매수 시 환율로 바꿔요. 그래야 "손익 (세금 전)"이 아래 양도차익(원화)과 같아요.
+    const krwView = isKrwView(market) && r.taxReady;
+    const costMoney = (n) => (krwView ? `${won(n * r.rateBuy)}원` : money(n, market));
+    const plText = (s) => (krwView ? `${signedWon(s.gainKrw)}원` : signedMoney(s.pl, market));
+    const plTone = (s) => toneOf(krwView ? s.gainKrw : global ? s.pl * 100 : s.pl);
+    const rateNote = krwView && r.rateBuy !== r.rateSell
+        ? `<p class="note">원화로 볼 때 원가는 매수 시 환율 ${won(r.rateBuy)}원, 매도 금액·받는 돈은 매도 시 환율 ${won(r.rateSell)}원으로 바꿨어요.</p>`
+        : '';
     // 국내는 세후 순이익(원), 해외는 환율이 있으면 세후 순이익(원), 없으면 세금 전 손익($)
     const headline = global && r.taxReady ? r.net : r.pl;
     const headIsKrw = !global || r.taxReady;
@@ -173,7 +198,7 @@ export function renderSellResult(el, r, market, { onSave }) {
             <div class="buy-line-top"><span>${s.no}차 매도</span><b>${money(s.received, market)}</b></div>
             <div class="buy-line-sub">
                 <span>${price(s.price, market)} × ${won(s.qty)}주 · 평단 ${signedPercent((s.price / r.avgPrice - 1) * 100)}</span>
-                <span class="${toneOf(global ? s.pl * 100 : s.pl)}">${global ? '손익' : '순이익'} ${signedMoney(s.pl, market)}</span>
+                <span class="${plTone(s)}">${global ? '손익' : '순이익'} ${plText(s)}</span>
             </div>
             ${s.fx && !s.fx.sameRate ? `
             <div class="buy-line-sub">
@@ -204,13 +229,14 @@ export function renderSellResult(el, r, market, { onSave }) {
             <li class="sub"><span>매도 수수료</span><span>−${money(r.fee, market)}</span></li>
             ${global ? '' : `<li class="sub"><span>거래세</span><span>−${money(r.tax, market)}</span></li>`}
             <li><span>받는 돈${global ? ' (세금 전)' : ''}</span><span>${money(r.received, market)}</span></li>
-            <li class="sub"><span>판 주식의 원가 (매수 수수료 포함)</span><span>${money(r.basis, market)}</span></li>
-            ${global ? `<li><span>손익 (세금 전)</span><span class="${toneOf(r.pl * 100)}">${signedMoney(r.pl, market)}</span></li>` : ''}
+            <li class="sub"><span>판 주식의 원가 (매수 수수료 포함)</span><span>${costMoney(r.basis)}</span></li>
+            ${global ? `<li><span>손익 (세금 전)</span><span class="${plTone(r)}">${plText(r)}</span></li>` : ''}
         </ul>
+        ${rateNote}
         ${overNote}
         ${global && r.taxReady ? fxBlock(r) : ''}
         ${global ? taxBlock(r) : ''}
-        ${remainBlock(r, market)}
+        ${remainBlock(r, market, krwView)}
         <p class="note">손익은 매수 수수료까지 원가에 넣어 계산해요. 손익 계산기와 같은 방식이에요.</p>
         <button type="button" class="save-btn">기록에 저장</button>`;
     el.querySelector('.save-btn').addEventListener('click', onSave);

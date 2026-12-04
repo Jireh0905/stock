@@ -24,11 +24,23 @@ const FRESH_MS = 60 * 1000;
 const AUTO_REFRESH_MS = 60 * 1000;
 
 /**
+ * 지금이 평일 한국 시간 9:00~15:30(정규장)인지. 휴장일은 따지지 않아요 (휴장일엔 받아도 '장 마감' 그대로).
+ * 장 시작 전에 연 화면은 받은 값이 모두 '장 마감'이라, 이 시간인지도 같이 봐야 9시부터 자동 갱신이 시작돼요.
+ */
+function krRegularHours(now = new Date()) {
+    const k = new Date(now.getTime() + 9 * 60 * 60 * 1000);   // 한국은 UTC+9 (서머타임 없음) → UTC 값으로 읽으면 한국 시각
+    const min = k.getUTCHours() * 60 + k.getUTCMinutes();
+    return k.getUTCDay() >= 1 && k.getUTCDay() <= 5 && min >= 9 * 60 && min < 15 * 60 + 30;
+}
+
+/**
  * 출처별 상태. 모듈 변수라 화면을 떠났다 돌아와도 남아 있어요.
  *   { status: 'loading' | 'ok' | 'error', data, at }
  * 다시 불러오는 중(loading)이거나 실패(error)해도 예전 data는 지우지 않아요.
  */
 const state = {};
+/** 받는 중인 출처의 요청 (id → Promise). 받는 중에 떠났다 돌아와도 같은 요청을 기다려요 (중복 요청 없이) */
+const inflight = {};
 /** 마지막으로 모두 불러온 시각 */
 let loadedAt = null;
 /** 펼쳐 둔 항목 (detail.js의 키). 화면을 떠났다 와도 그대로 펼쳐져 있어요 */
@@ -88,7 +100,7 @@ const row = (name, sub, value, chg = '', key = null) => {
     </li>${open ? `<li class="mk-detail" data-keep="${key}" data-detail-slot="${key}"></li>` : ''}`;
 };
 
-/** 묶음 제목: "국채 금리 · 미국 재무부 · 11/12 기준" */
+/** 묶음 제목: "기준 금리 · 뉴욕 연은 · 11/12 기준" */
 const section = (title, meta) => `<li class="mk-section"><b>${title}</b>${meta ? `<span>${meta}</span>` : ''}</li>`;
 
 /** 받침이 있으면 '을', 없으면 '를' (환율을 / 금 시세를) */
@@ -271,7 +283,7 @@ function coinCard() {
     }
     const goldMeta = state.gold?.data ? `gold-api.com · ${timeOf('gold')}${staleNote('gold')}` : 'gold-api.com';
 
-    const up = placeholder('upbit') ?? row('업비트', '원화 · 오늘 0시 대비',
+    const up = placeholder('upbit') ?? row('업비트', '원화 · 오전 9시 대비',
         `${fixed(state.upbit.data.price, 0)}원`, change(state.upbit.data.price, state.upbit.data.prev, 0), 'btc:upbit');
     const bn = placeholder('binance') ?? row('바이낸스', 'USDT · 24시간 전 대비',
         `$${fixed(state.binance.data.price)}`, change(state.binance.data.price, state.binance.data.prev), 'btc:binance');
@@ -294,7 +306,8 @@ function coinCard() {
 
 /**
  * 탭 [id(= 카드 data-slot), 글자]. 휴대폰에서는 고른 탭의 카드만 보여요 (나머지는 CSS로 숨겨요).
- * 넓은 화면은 탭 없이 두 칸에 전부. 카드를 다시 그리지 않고 숨기기만 해서 펼친 차트·위젯이 다시 로딩되지 않아요.
+ * 넓은 화면도 요약 + 탭이에요 (요약은 6칸 한 줄, 카드는 가운데 한 줄 — 전부 펼치면 너무 길어서).
+ * 카드를 다시 그리지 않고 숨기기만 해서 펼친 차트·위젯이 다시 로딩되지 않아요.
  */
 const TABS = [['kr', '국내'], ['fut', '해외 선물'], ['fx', '환율'], ['rates', '금리'], ['coin', '금·코인']];
 
@@ -330,7 +343,7 @@ function tilesHtml() {
     };
     const nq = state.tv?.data?.futures.find(f => f.key === 'fut:NQ')?.quote;
     const fx = state.fx?.data;
-    // 미국 10년: 트레이딩뷰 실시간 값, 없으면 재무부 기준가
+    // 미국 10년: 트레이딩뷰 실시간 값(tv), 없으면 금리 카드의 국채 값(treasury, 이것도 트레이딩뷰)
     const tv10 = state.tv?.data?.us10y;
     const ust = tv10 ? { now: tv10.value, prev: tv10.prev }
         : state.treasury?.data ? { now: state.treasury.data.now['10 Yr'], prev: state.treasury.data.prev['10 Yr'] } : null;
@@ -376,7 +389,7 @@ export default {
 
     mount(view, ctx) {
         // 휴대폰: 맨 위 주요 지표 6칸 → 탭 줄(위에 붙어 있음) → 고른 탭의 카드 하나
-        // 넓은 화면: 요약·탭 없이 두 칸에 카드 전부 (CSS @container)
+        // 넓은 화면도 같아요: 요약(6칸 한 줄) + 탭 + 카드 하나를 가운데에 (CSS @container)
         let tab = TABS.some(t => t[0] === ctx.inputs?.tab) ? ctx.inputs.tab : 'kr';
         view.innerHTML = `
             <div class="mk-page">
@@ -444,18 +457,26 @@ export default {
         const load = async (ids, force) => {
             if (!isOnline()) return draw();   // 오프라인이면 요청하지 않고, 연결되면 아래 onNetworkChange가 불러요
             const now = Date.now();
-            const todo = ids.filter(id => force || !(state[id]?.status === 'ok' && now - state[id].at < FRESH_MS));
+            // 이미 받는 중인 출처는 새로 요청하지 않고, 그 요청이 끝나면 이 화면을 다시 그려요
+            // (받는 중에 떠났다 오면 처음 요청은 떠난 화면만 그리려다 멈춰서, 이 화면이 "불러오는 중…"에 머물렀어요)
+            ids.filter(id => inflight[id]).forEach(id => inflight[id].then(draw));
+            const todo = ids.filter(id => !inflight[id] && (force || !(state[id]?.status === 'ok' && now - state[id].at < FRESH_MS)));
             if (!todo.length) return draw();
             todo.forEach(id => { state[id] = { ...state[id], status: 'loading' }; });
             draw();
-            await Promise.allSettled(todo.map(id => SOURCES[id].load().then(
-                (data) => { state[id] = { status: 'ok', data, at: Date.now() }; },
-                (err) => {
-                    state[id] = { ...state[id], status: 'error', error: err.message };
-                    console.warn(`[시장 지표] ${SOURCES[id].name}:`, err);
-                },
-            ).finally(draw)));
-            if (todo.some(id => state[id].status === 'ok')) loadedAt = new Date(); // 하나라도 받았을 때만
+            await Promise.allSettled(todo.map(id => {
+                const p = SOURCES[id].load().then(
+                    // 하나라도 받았을 때만 시각을 고쳐요 (받는 중에 돌아온 화면도 바로 맞는 시각을 보게 여기서)
+                    (data) => { state[id] = { status: 'ok', data, at: Date.now() }; loadedAt = new Date(); },
+                    (err) => {
+                        state[id] = { ...state[id], status: 'error', error: err.message };
+                        console.warn(`[시장 지표] ${SOURCES[id].name}:`, err);
+                    },
+                );
+                inflight[id] = p;
+                p.then(() => { if (inflight[id] === p) delete inflight[id]; });
+                return p.then(draw);
+            }));
             draw();
         };
 
@@ -478,7 +499,8 @@ export default {
             if (!view.isConnected) return clearInterval(autoTimer);
             if (document.hidden || !isOnline()) return;
             const due = [];
-            if (state.kr?.status !== 'loading' && state.kr?.data?.items.some(it => it.open)) due.push('kr');
+            // 국내 증시: 받은 값이 장중이거나, 장 시작 전에 열어 둔 화면이라도 지금이 정규장 시간이면
+            if (state.kr?.status !== 'loading' && (state.kr?.data?.items.some(it => it.open) || krRegularHours())) due.push('kr');
             if (state.tv?.status !== 'loading' && state.tv?.data) due.push('tv');   // 선물은 거의 24시간 거래
             if (state.treasury?.status !== 'loading' && state.treasury?.data) due.push('treasury');   // 미국 국채도 트레이딩뷰 실시간
             if (due.length) load(due, true);

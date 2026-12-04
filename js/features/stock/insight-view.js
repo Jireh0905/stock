@@ -2,7 +2,7 @@
  * stock/insight-view.js — 종목 정보의 덤 카드 (국내·해외 공통, 트레이딩뷰 core/tradingview.js loadInsight)
  *
  *   애널리스트 카드 ...... 의견(강력 매수~강력 매도) 막대 + 목표주가 평균·최고·최저, 지금 가격과의 차이
- *   성장·수익성 카드 ..... 매출·EPS 성장률(적자면 "적자 축소" 같은 말로), 이익률·ROE·부채비율, 다음 실적 발표
+ *   성장·수익성 카드 ..... 매출·EPS 성장률(적자면 "적자 축소" 같은 말로), 이익률·ROE·차입금 비율, 다음 실적 발표
  *   기간별 수익률 카드 ... 1주 · 1달 · 3달 · 올해 · 1년 · 5년
  *   자세한 재무 .......... 매출·순이익 추이 막대 + 손익·재무상태·현금흐름·가치 (트레이딩뷰 숫자로 직접 그려요)
  *
@@ -148,7 +148,7 @@ export function growthCard(ins, priceFmt) {
         plainPct('영업이익률', p.operating),
         plainPct('순이익률', p.net),
         plainPct('ROE (자기자본이익률)', p.roe),
-        p.debt == null ? '' : row('부채비율 (부채 ÷ 자본)', `${fixed(p.debt, 0)}%`),
+        p.debt == null ? '' : row('차입금 비율 (차입금 ÷ 자본)', `${fixed(p.debt, 0)}%`),
     ].join('') : '';
     const surprise = e?.surprise;
     const earningsRows = e ? [

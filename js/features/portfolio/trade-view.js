@@ -175,7 +175,7 @@ function tradeHtml(t) {
                 <span class="pf-log-date">${escapeHtml(t.date?.slice(2).replace(/-/g, '.') ?? '')}</span>
                 <span class="pf-log-side is-edit">고침</span>
                 <span class="pf-log-name">${kindTag(t.kind)}${escapeHtml(t.name)}</span>
-                <button type="button" class="pf-log-del" data-trade-del="${t.id}" aria-label="${escapeHtml(t.name)} 고침 기록 지우기">✕</button>
+                <button type="button" class="pf-log-del" data-trade-del="${escapeHtml(t.id)}" aria-label="${escapeHtml(t.name)} 고침 기록 지우기">✕</button>
             </div>
             <div class="pf-log-sub"><span>${editText(t)}</span></div>
         </li>`;
@@ -186,7 +186,7 @@ function tradeHtml(t) {
                 <span class="pf-log-date">${escapeHtml(t.date?.slice(2).replace(/-/g, '.') ?? '')}</span>
                 <span class="pf-log-side is-${t.side}">${SIDE[t.side]}</span>
                 <span class="pf-log-name">${kindTag(t.kind)}${escapeHtml(t.name)}</span>
-                <button type="button" class="pf-log-del" data-trade-del="${t.id}" aria-label="${escapeHtml(t.name)} 기록 지우기">✕</button>
+                <button type="button" class="pf-log-del" data-trade-del="${escapeHtml(t.id)}" aria-label="${escapeHtml(t.name)} 기록 지우기">✕</button>
             </div>
             <div class="pf-log-sub">
                 <span>${priceOf(t.kind, t.price)} × ${qtyText(t.qty)}주${t.fx ? ` · 환율 ${wonPrecise(t.fx)}원` : ''}</span>
@@ -219,7 +219,7 @@ export function backupHtml({ holdings, assets = 0, trades, keep = 'unknown' }) {
     return `
         <section class="card pf-backup">
             ${foldTitle('backup', '백업 · 옮기기')}
-            <p class="pf-sell-lead">보유 종목 ${holdings}개·${assets ? `주식 외 자산 ${assets}개·` : ''}매매 기록 ${trades}개·설정을 옮길 수 있어요. 휴대폰 ↔ PC처럼 다른 기기·브라우저로 옮길 때 써요.</p>
+            <p class="pf-sell-lead">보유 종목 ${holdings}개·${assets ? `주식 외 자산 ${assets}개·` : ''}매매 기록 ${trades}개·자산 추이·비중 맞추기 목표·설정(수수료·세율)을 옮길 수 있어요. 휴대폰 ↔ PC처럼 다른 기기·브라우저로 옮길 때 써요.</p>
             ${keepHtml(keep, has)}
             <h3 class="pf-backup-sub">파일로</h3>
             <div class="pf-form-btns pf-backup-btns">

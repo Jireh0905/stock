@@ -9,6 +9,11 @@
  * 저장 모양:
  *   {
  *     market:  'domestic' | 'global',              모든 계산기가 함께 쓰는 국내/해외 선택
+ *     fx:      { rate, date },                      해외 기준 환율 (date: 오늘 환율로 불러온 날, 직접 입력이면 null)
+ *     fxView:  'usd' | 'krw',                       해외 결과 세부 금액을 달러/원화 중 무엇으로 볼지 ([$ | 원])
+ *     inputCurrency: { '기능.칸이름': 'usd' | 'krw' },   달러 칸마다 고른 입력 통화 ($/₩)
+ *     recentStocks: [ { code, name, market } ],     최근 고른 종목 (새것이 앞, 최대 5개)
+ *     stockOf: { 기능 id: { code, name, market, price, ... } },   계산기마다 위 종목 검색 줄에서 고른 종목
  *     inputs:  { profit: {...}, split: {...} },     기능별 입력값 (모양은 각 기능이 정함)
  *              국내/해외를 쓰는 기능은 { domestic: {...}, global: {...} } 처럼 시장별로 나눠 저장
  *     records: [ { id, feature, market, time, title, sub, data, result } ]   모든 기능의 기록
@@ -20,6 +25,8 @@
 import { clockTime } from './format.js';
 
 const KEY = 'stockTools.session';
+/** 이름이 바뀐 기능의 예전 id → 지금 id (app.js ALIASES와 같아요). 예전 id 기록은 기록 시트에 안 보이고 안 지워져서 읽을 때 바꿔 둬요 */
+const RENAMED = { average: 'split' };
 const listeners = new Set();
 let state = load();
 
@@ -30,11 +37,25 @@ function empty() {
 function load() {
     try {
         const saved = JSON.parse(sessionStorage.getItem(KEY));
-        if (saved && typeof saved.inputs === 'object' && Array.isArray(saved.records)) return saved;
+        // inputs: null도 typeof가 'object'라서 따로 막아요 (그대로 쓰면 state.inputs[...]에서 매번 TypeError)
+        const inputsOk = saved?.inputs && typeof saved.inputs === 'object' && !Array.isArray(saved.inputs);
+        if (inputsOk && Array.isArray(saved.records)) return migrate(saved);
     } catch (e) {
         // 저장소를 쓸 수 없거나 값이 깨졌으면 빈 상태로 시작
     }
     return empty();
+}
+
+/** 예전 id(RENAMED)로 남은 기록·입력값을 지금 id로 옮겨요. 지금 id의 입력값이 이미 있으면 그쪽을 남겨요 */
+function migrate(saved) {
+    for (const [old, now] of Object.entries(RENAMED)) {
+        saved.records.forEach(r => { if (r?.feature === old) r.feature = now; });
+        if (old in saved.inputs) {
+            saved.inputs[now] ??= saved.inputs[old];
+            delete saved.inputs[old];
+        }
+    }
+    return saved;
 }
 
 function persist() {
@@ -153,11 +174,13 @@ export function setInputs(feature, value) {
  * 기기 저장 데이터를 지울 때 이 탭에 남은 포트폴리오 흔적도 지워요.
  *   - 포트폴리오 화면 설정 (정렬·탭·체크한 종목·매도 수량 등)
  *   - 최근 본 종목 (포트폴리오에서 검색한 종목 이름이 다른 화면 검색칸에 남지 않게)
+ *   - 계산기 맨 위 종목 줄에서 고른 종목(stockOf) (보유 종목 이름이 계산기 위에 남지 않게, 12-04 사용자 결정)
  * 다른 계산기의 입력값·기록·기준 환율은 그대로 둬요 ("지금 모두 초기화"가 지우는 것).
  */
 export function forgetPortfolioTraces() {
     delete state.inputs.portfolio;
     state.recentStocks = [];
+    delete state.stockOf;
     persist();
 }
 

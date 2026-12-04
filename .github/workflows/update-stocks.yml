@@ -24,6 +24,11 @@ permissions:
   pages: write
   id-token: write
 
+# 두 번 연달아 눌러도 겹쳐 돌지 않게 (먼저 시작한 것을 끝까지 하고 다음 것을 해요)
+concurrency:
+  group: update-stocks
+  cancel-in-progress: false
+
 jobs:
   update:
     runs-on: ubuntu-latest
@@ -35,8 +40,25 @@ jobs:
         with:
           ref: main
 
+      # 목록이 너무 적으면 update-stocks.py가 파일을 바꾸지 않고 실패로 끝나요 → 아래 커밋·배포도 하지 않아요
       - name: 종목 목록 받기
         run: python3 tools/update-stocks.py ${{ inputs.target }}
+
+      # 종목은 그대로이고 updated 날짜만 바뀐 파일은 되돌려요 (날짜만 바뀐 커밋·배포를 만들지 않게)
+      - name: 날짜만 바뀐 파일 되돌리기
+        run: |
+          python3 - <<'EOF'
+          import json, subprocess
+          for f in ('data/stocks.json', 'data/us-stocks.json'):
+              old = subprocess.run(['git', 'show', 'HEAD:' + f], capture_output=True, encoding='utf-8')
+              if old.returncode != 0:
+                  continue
+              with open(f, encoding='utf-8') as fp:
+                  new = json.load(fp)
+              if json.loads(old.stdout).get('items') == new.get('items'):
+                  subprocess.run(['git', 'checkout', '--', f], check=True)
+                  print(f + ': 종목이 그대로라 날짜만 바뀐 것을 되돌렸어요')
+          EOF
 
       - name: 바뀌었으면 커밋
         id: commit

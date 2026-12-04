@@ -10,7 +10,9 @@
  * 저장 모양 (종목마다 한 줄): { key: 'kr:005930', rows: [['2021-01-04', 83000], ...], from, to, at, code, missing? }
  *   from·to: 받아 본 기간 (휴장일·상장 전이라 값이 없어도 받아 본 기간이에요) · at: 마지막으로 받은 시각
  *   missing: 중계가 종목을 못 찾았어요 → 7일 동안 다시 묻지 않아요
- * 오늘 값은 장중에 바뀌어서 저장하지 않아요 (어제까지).
+ * 오늘 값은 장중에 바뀌어서 저장하지 않아요 (국내는 어제까지).
+ * 미국은 뉴욕 시각으로 장이 끝나 종가가 굳은 날까지만 저장해요 (usSettledDay). 한국 0~6시(서머타임 5시)에는
+ * 미국 "어제" 장이 아직 진행 중이라, 한국 날짜로 어제까지 받으면 장중 값이 그날 종가로 굳어 버려요.
  */
 import { fetchDaily } from './price-relay.js';
 
@@ -19,7 +21,15 @@ const STORE = 'series';
 const RETRY_MISSING = 7 * 864e5;
 const RECHECK = 6 * 3600e3;   // 뒤쪽(새 날)은 6시간에 한 번만 물어봐요
 
+/** 날짜별 종가를 마지막으로 이어 받은 날 (하루 한 번만, localStorage — 포트폴리오 화면이 쓰고 기기 저장 데이터 삭제 때 지워요) */
+export const SYNC_KEY = 'stockTools.priceSync';
+
 let dbPromise = null;
+/**
+ * 지우기 세대: clearPrices(이 탭)·다른 탭의 삭제(versionchange) 때 1씩 올려요.
+ * 받는 중이던 종목은 끝나도 저장하지 않아요 (지운 뒤에 시세 저장소가 다시 생기지 않게).
+ */
+let gen = 0;
 
 /** DB 열기 (한 번만) */
 function openDb() {
@@ -27,7 +37,12 @@ function openDb() {
     dbPromise ??= new Promise((resolve, reject) => {
         const req = indexedDB.open(DB_NAME, 1);
         req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: 'key' });
-        req.onsuccess = () => resolve(req.result);
+        req.onsuccess = () => {
+            const db = req.result;
+            // 다른 탭이 지우려고 하면 이 탭의 연결을 닫아 비켜 줘요 (안 닫으면 그 탭의 삭제가 이 탭을 닫을 때까지 미뤄져요)
+            db.onversionchange = () => { gen++; db.close(); dbPromise = null; };
+            resolve(db);
+        };
         req.onerror = () => { dbPromise = null; reject(req.error); };
     });
     return dbPromise;
@@ -50,6 +65,7 @@ const putSeries = (rec) => run('readwrite', st => st.put(rec));
 
 /** 기기에 저장한 시세 모두 지우기 */
 export async function clearPrices() {
+    gen++;
     try {
         const db = await dbPromise?.catch(() => null);
         db?.close();
@@ -62,6 +78,27 @@ export async function clearPrices() {
 }
 
 const addDays = (s, n) => new Date(Date.parse(`${s}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+
+/**
+ * 미국 장이 끝나 종가가 굳은 마지막 날 (뉴욕 날짜)
+ * 정규장은 뉴욕 16시에 끝나요. 여유를 두고 뉴욕 18시가 지났으면 뉴욕 오늘, 아니면 뉴욕 어제예요.
+ * (휴장일이면 그날 값이 없을 뿐이라 괜찮아요.) 시간대를 못 쓰는 브라우저는 UTC−5(겨울 기준, 여름에는 한 시간 더 기다려요)로 어림해요.
+ */
+function usSettledDay(now = new Date()) {
+    let day, hour;
+    try {
+        const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23',
+        }).formatToParts(now).map(x => [x.type, x.value]));
+        day = `${p.year}-${p.month}-${p.day}`;
+        hour = Number(p.hour);
+    } catch {
+        const ny = new Date(now.getTime() - 5 * 3600e3);
+        day = ny.toISOString().slice(0, 10);
+        hour = ny.getUTCHours();
+    }
+    return hour >= 18 ? day : addDays(day, -1);
+}
 
 /** 날짜 순서로 합치기 (같은 날은 새 값) */
 function merge(a, b) {
@@ -79,10 +116,16 @@ function merge(a, b) {
  */
 export async function ensureSeries(s, from, today) {
     const key = `${s.kind}:${s.code}`;
-    const end = addDays(today, -1);
+    const g = gen;
+    const yesterday = addDays(today, -1);
+    // 미국: 종가가 굳은 날까지만 (한국 이른 아침에는 미국 "어제" 장이 아직 진행 중)
+    const usEnd = s.kind === 'us' ? usSettledDay() : yesterday;
+    const end = usEnd < yesterday ? usEnd : yesterday;
     let rec = await getSeries(key).catch(() => undefined);
     if (rec?.missing && Date.now() - rec.at < RETRY_MISSING) return null;
     if (rec?.missing) rec = undefined;
+    // 예전에 장중 값까지 받아 둔 기록: 굳지 않은 날은 버리고, 그 날부터 다시 받게 해요
+    if (rec && rec.to > end) rec = { ...rec, to: end, rows: rec.rows.filter(r => r[0] <= end), at: 0 };
     const asks = [];
     if (!rec) asks.push([from, end]);
     else {
@@ -100,6 +143,8 @@ export async function ensureSeries(s, from, today) {
         rows = merge(rows, res.rows.filter(r => r[0] <= end));
         range = [a < range[0] ? a : range[0], b > range[1] ? b : range[1]];
     }
+    // 받는 동안 기기 저장 데이터를 지웠으면 저장하지 않아요
+    if (g !== gen) return null;
     if (!rows.length && !code) {
         await putSeries({ key, rows: [], from, to: end, at: Date.now(), code: null, missing: true });
         return null;
@@ -119,8 +164,9 @@ export async function ensureMany(list, today, onProgress = () => {}) {
     const failed = [];
     let done = 0;
     const queue = [...list];
+    const g = gen;
     const worker = async () => {
-        while (queue.length) {
+        while (queue.length && g === gen) {   // 지웠으면 남은 종목은 받지 않아요
             const { s, from } = queue.shift();
             try {
                 const r = await ensureSeries(s, from, today);
@@ -128,8 +174,8 @@ export async function ensureMany(list, today, onProgress = () => {}) {
                 else if (!r) failed.push(s.name ?? s.code);
             } catch (err) {
                 console.warn('[날짜별 시세]', s.code, err);
-                // 받기는 실패해도 저장해 둔 것이 있으면 써요
-                const rec = await getSeries(`${s.kind}:${s.code}`).catch(() => undefined);
+                // 받기는 실패해도 저장해 둔 것이 있으면 써요 (지운 뒤에는 열지 않아요 — 빈 저장소가 다시 생기지 않게)
+                const rec = g === gen ? await getSeries(`${s.kind}:${s.code}`).catch(() => undefined) : undefined;
                 if (rec?.rows?.length) series.set(`${s.kind}:${s.code}`, rec.rows);
                 else failed.push(s.name ?? s.code);
             }

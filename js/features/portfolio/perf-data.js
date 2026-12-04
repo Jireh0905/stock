@@ -19,7 +19,10 @@ export const BENCH = [['KRX:KOSPI', '코스피'], ['SP:SPX', 'S&P500']];
 /** 보유 종목 → 트레이딩뷰 이름 */
 export const tickerOf = (h) => (h.kind === 'us' ? `${h.exchange}:${h.code}` : `KRX:${h.code}`);
 
-/** 받은 것 { key, time, status: 'loading' | 'ok' | 'error', perf: Map, fxRows, error } (모듈 변수라 화면을 떠났다 와도 남아요) */
+/**
+ * 받은 것 { key, time, status: 'loading' | 'ok' | 'error', perf: Map, fxRows, error, refreshing? } (모듈 변수라 화면을 떠났다 와도 남아요)
+ * refreshing: 10분이 지나 새로 받는 중 (그동안은 옛 값을 그대로 보여줘요)
+ */
 let cache = null;
 
 /** 지금 기억한 것 (이 종목 묶음 것만) */
@@ -43,8 +46,10 @@ async function loadFxRows(from = new Date(Date.now() - 380 * 86400000).toISOStri
 export async function loadPerf(tickers, onDone, force = false) {
     const key = [...new Set(tickers)].sort().join(',');
     if (!key) return;
-    if (!force && cache?.key === key && (cache.status === 'loading' || (cache.status === 'ok' && Date.now() - cache.time < MAX_AGE))) return;
-    cache = { ...(cache?.key === key ? cache : {}), key, status: 'loading' };
+    if (!force && cache?.key === key && (cache.status === 'loading' || cache.refreshing || (cache.status === 'ok' && Date.now() - cache.time < MAX_AGE))) return;
+    // 같은 묶음의 10분 지난 자료: 받는 동안 옛 값을 그대로 두고(status 'ok'), 실패해도 옛 값을 써요
+    const refresh = !force && cache?.key === key && cache.status === 'ok';
+    cache = refresh ? { ...cache, refreshing: true } : { ...(cache?.key === key ? cache : {}), key, status: 'loading' };
     // 기간 수익률 + 배당 + 섹터(비중 도넛 [섹터별])를 한 번에 (요청 수는 그대로)
     const cols = [...new Set([...PERIODS.map(p => p[2]), ...DIV_COLS, 'sector', 'type'])];
     const [perfRes, fxRes] = await Promise.allSettled([
@@ -55,6 +60,9 @@ export async function loadPerf(tickers, onDone, force = false) {
     if (perfRes.status === 'fulfilled') {
         cache = { key, status: 'ok', time: Date.now(), perf: perfRes.value, fxRows: fxRes.status === 'fulfilled' ? fxRes.value : null };
         if (fxRes.status === 'rejected') console.warn('[포트폴리오] 가정 성과 환율:', fxRes.reason);
+    } else if (refresh) {
+        cache = { ...cache, refreshing: false, time: Date.now() };   // 옛 값 그대로, 10분 뒤에 다시
+        console.warn('[포트폴리오] 가정 성과 (새로 받기):', perfRes.reason);
     } else {
         cache = { ...cache, status: 'error', error: perfRes.reason?.message ?? '받지 못했어요' };
         console.warn('[포트폴리오] 가정 성과:', perfRes.reason);
