@@ -8,6 +8,7 @@
  *   MFC로 치면 컨트롤을 지웠다 다시 만드는 대신 SetWindowText로 글자만 바꾸는 것과 같아요.
  *
  * data-keep="이름"이 붙은 요소는 안쪽을 비교하지 않고 그대로 둬요 (펼친 차트 자리처럼 따로 관리하는 곳).
+ * 펼치기(<details>)의 open은 사용자가 정한 화면 상태라서 새 HTML에 없어도 지우지 않아요 (펼친 설정 칸을 치는 중에 접히지 않게).
  * 같은 이름의 요소가 이미 있으면 그 요소를 그대로 써요 (자리만 다르면 옮겨요).
  */
 
@@ -65,6 +66,9 @@ function patchChildren(parent, next) {
 
 function patchAttributes(cur, next) {
     for (const { name } of [...cur.attributes]) {
+        // 펼친 <details>는 그대로 둬요: 새 HTML은 보통 open 없이 그려서, 지우면 다시 그릴 때마다 접혀요
+        // (예: "지금 팔면?" 수수료·세율 설정을 펼친 채 칸을 치면 저장 → 다시 그리기 → 접히고 커서가 사라짐, 2026-12-04)
+        if (name === 'open' && cur.tagName === 'DETAILS') continue;
         if (!next.hasAttribute(name)) cur.removeAttribute(name);
     }
     for (const { name, value } of [...next.attributes]) {
