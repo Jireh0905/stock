@@ -9,7 +9,7 @@
  *   tv        해외 선물·달러 인덱스·한국 국채 (트레이딩뷰, core/tradingview.js)  선물 10분 지연, 나머지 실시간 (비공식)
  *   fx        유럽중앙은행 기준 환율 (Frankfurter)  하루 한 번
  *   fed       뉴욕 연은 기준 금리·실효 금리          하루 한 번
- *   treasury  미국 재무부 국채 금리 (CSV)           하루 한 번
+ *   treasury  미국 국채 금리 (트레이딩뷰)          실시간 (비공식) — 재무부 CSV는 2026-12 브라우저에서 막혀서 바꿨어요
  *   gold      금 현물 (gold-api.com)               실시간
  *   upbit     비트코인 원화 (업비트)                실시간
  *   binance   비트코인 달러 (바이낸스, USDT)        실시간
@@ -112,52 +112,32 @@ export async function loadFed() {
     };
 }
 
-/** 보여줄 국채 만기 (CSV 머리글 이름 → 화면 이름) */
+/**
+ * 보여줄 미국 국채 만기: [키, 화면 이름, 트레이딩뷰 티커]
+ * 키는 예전 재무부 CSV 머리글 이름 그대로예요 (펼치기 키 'ust:10 Yr' 등이 바뀌지 않게).
+ */
 export const TENORS = [
-    ['1 Mo', '1개월'], ['3 Mo', '3개월'], ['6 Mo', '6개월'], ['1 Yr', '1년'],
-    ['2 Yr', '2년'], ['5 Yr', '5년'], ['10 Yr', '10년'], ['30 Yr', '30년'],
+    ['1 Mo', '1개월', 'TVC:US01MY'], ['3 Mo', '3개월', 'TVC:US03MY'], ['6 Mo', '6개월', 'TVC:US06MY'], ['1 Yr', '1년', 'TVC:US01Y'],
+    ['2 Yr', '2년', 'TVC:US02Y'], ['5 Yr', '5년', 'TVC:US05Y'], ['10 Yr', '10년', 'TVC:US10Y'], ['30 Yr', '30년', 'TVC:US30Y'],
 ];
 
 /**
- * CSV 글자를 줄 배열로. 재무부 CSV는 쉼표 안에 쉼표가 없어서 간단히 나눠요.
- *   Date,"1 Mo","1.5 Month",...      ← 머리글 (따옴표 제거)
- *   11/12/2026,4.12,4.18,...         ← 최근 날짜가 맨 위
- * @returns {Array<Record<string, string>>} 머리글 이름으로 꺼낼 수 있는 줄들
- */
-export function parseCsv(text) {
-    const lines = text.trim().split(/\r?\n/).filter(Boolean);
-    if (lines.length < 2) return [];
-    const head = lines[0].split(',').map(h => h.replace(/"/g, '').trim());
-    return lines.slice(1).map(line => {
-        const cells = line.split(',');
-        return Object.fromEntries(head.map((h, i) => [h, (cells[i] ?? '').trim()]));
-    });
-}
-
-/** 'MM/DD/YYYY' → 'YYYY-MM-DD' */
-export const isoFromUs = (s) => {
-    const [m, d, y] = s.split('/');
-    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
-};
-
-/** 미국 재무부 국채 금리 CSV (그 해 전체, 하루 한 줄) */
-export const treasuryUrl = (y) => 'https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/'
-    + `${y}/all?type=daily_treasury_yield_curve&field_tdr_date_value=${y}&page&_format=csv`;
-
-/**
- * 미국 국채 금리 (만기별 수익률, %). 최근 영업일과 그 전 영업일.
- * 재무부 CSV는 한 해 치씩 있어서, 1월 초처럼 올해 줄이 2개보다 적으면 작년 것도 받아요.
+ * 미국 국채 금리 (만기별 수익률, %): 트레이딩뷰 실시간 값과 전일 종가.
+ * 예전에는 미국 재무부 CSV를 받았는데, 2026년 12월에 재무부가 다른 사이트(브라우저)에서 읽는 것을 막아서(CORS 헤더 없음) 바꿨어요.
+ * 못 받은 만기는 null (화면에 —). 2년·10년이 없으면 실패로 봐요.
  */
 export async function loadTreasury() {
-    const url = treasuryUrl;
-    const year = new Date().getFullYear();
-    let rows = parseCsv(await getText(url(year)));
-    if (rows.length < 2) rows = rows.concat(parseCsv(await getText(url(year - 1))));
-    if (rows.length < 2) throw new Error('국채 금리 날짜가 모자라요');
-    // 최근 날짜가 위에 오도록 (혹시 순서가 바뀌어 와도)
-    rows.sort((a, b) => isoFromUs(b.Date).localeCompare(isoFromUs(a.Date)));
-    const pick = (row) => Object.fromEntries(TENORS.map(([key]) => [key, num(row[key], key)]));
-    return { date: isoFromUs(rows[0].Date), prevDate: isoFromUs(rows[1].Date), now: pick(rows[0]), prev: pick(rows[1]) };
+    const rows = await scan(TENORS.map(t => t[2]), ['close', 'change', 'change_abs', 'update_mode']);
+    const now = {}, prev = {};
+    let delay = '';
+    for (const [key, , t] of TENORS) {
+        const q = quoteOf(rows.get(t));
+        now[key] = q?.value ?? null;
+        prev[key] = q?.prev ?? null;
+        if (q?.delay) delay = q.delay;
+    }
+    if (now['10 Yr'] == null || now['2 Yr'] == null) throw new Error('국채 금리 값이 없어요');
+    return { time: Date.now(), now, prev, delay };
 }
 
 /* ---------- 금·비트코인 ---------- */
@@ -232,7 +212,7 @@ export const TV_FUTURES = [
     ['COMEX:GC1!', '금 선물', '$/온스', 'fut:GC'],
 ];
 const TV_DXY = 'TVC:DXY';
-/** 미국 10년 국채 금리 (휴대폰 요약 칸용 실시간 값. 금리 카드는 재무부 기준가를 써요) */
+/** 미국 10년 국채 금리 (휴대폰 요약 칸용 실시간 값. 금리 카드는 loadTreasury로 따로 받아요) */
 const TV_US10Y = 'TVC:US10Y';
 /** 한국 국채 금리: [티커, 만기] */
 export const TV_KR_BONDS = [['TVC:KR03Y', '3년', 'krb:3'], ['TVC:KR10Y', '10년', null]];   // 10년은 차트 그림이 없어요

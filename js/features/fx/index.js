@@ -215,20 +215,21 @@ function ratesCard() {
     }
     const fedMeta = state.fed?.data ? `뉴욕 연은 · ${shortDate(state.fed.data.date)} 기준${staleNote('fed')}` : '뉴욕 연은';
 
-    // 국채 금리 (재무부)
+    // 미국 국채 금리 (트레이딩뷰 실시간, 못 받은 만기는 —)
     let ust = placeholder('treasury');
     if (!ust) {
         const { now, prev } = state.treasury.data;
         const spread = now['10 Yr'] - now['2 Yr'];
         const prevSpread = prev['10 Yr'] - prev['2 Yr'];
-        ust = TENORS.map(([key, label]) => row(label, '', `${fixed(now[key])}%`, bpChange(now[key], prev[key]), `ust:${key}`)).join('')
+        ust = TENORS.map(([key, label]) => (now[key] == null ? row(label, '', '—')
+            : row(label, '', `${fixed(now[key])}%`, prev[key] == null ? '' : bpChange(now[key], prev[key]), `ust:${key}`))).join('')
             + `<li class="mk-gap"></li>`
             + row('장단기 금리차', `10년 − 2년${spread < 0 ? ' · <em class="mk-tag">역전</em>' : ''}`,
                 `${spread >= 0 ? '+' : '−'}${fixed(Math.abs(spread))}%p`, bpChange(spread, prevSpread), 'ust:spread');
     }
     const ustMeta = state.treasury?.data
-        ? `미국 재무부 · ${shortDate(state.treasury.data.date)} 기준 (${shortDate(state.treasury.data.prevDate)} 대비)${staleNote('treasury')}`
-        : '미국 재무부';
+        ? `트레이딩뷰 · ${state.treasury.data.delay || '실시간'} · ${timeOf('treasury')} · 전일 대비${staleNote('treasury')}`
+        : '트레이딩뷰';
 
     // 한국 기준 금리: 받아올 곳이 없어서 코드에 적어둔 값 (sources.js의 KR_BASE_RATE)
     const kr = KR_BASE_RATE;
@@ -479,6 +480,7 @@ export default {
             const due = [];
             if (state.kr?.status !== 'loading' && state.kr?.data?.items.some(it => it.open)) due.push('kr');
             if (state.tv?.status !== 'loading' && state.tv?.data) due.push('tv');   // 선물은 거의 24시간 거래
+            if (state.treasury?.status !== 'loading' && state.treasury?.data) due.push('treasury');   // 미국 국채도 트레이딩뷰 실시간
             if (due.length) load(due, true);
         }, AUTO_REFRESH_MS);
 

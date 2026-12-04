@@ -3,13 +3,16 @@
  *
  * 항목마다 쓸 수 있는 것이 달라요 (키 없이 브라우저에서 받을 수 있는 것만):
  *   series ... 날짜별 값을 받아서 우리가 선 차트 + 일별 표를 그려요
- *              환율·달러 인덱스(유럽중앙은행) · 비트코인(업비트·바이낸스 일봉) · 미국 실효 금리(뉴욕 연은) · 미국 국채(재무부)
+ *              환율·달러 인덱스(유럽중앙은행) · 비트코인(업비트·바이낸스 일봉) · 미국 실효 금리(뉴욕 연은)
+ *              미국 국채는 날짜별 값을 받을 곳이 없어서(재무부 CSV가 브라우저에서 막힘, 트레이딩뷰 위젯도 막힘)
+ *              트레이딩뷰 기간 수익률로 1주·1달·3달·6달 전, 올해 초, 1년 전 금리를 되살려 기간별 표로 보여줘요 (sparse)
  *   image .... 네이버 증권 차트 그림 (국내 지수·한국 국채 3년). 날짜별 값은 브라우저에서 막혀 있어서 표는 없어요
  *   widget ... 트레이딩뷰 작은 차트 위젯 (해외 선물·금). 선물·지수 자체는 위젯에서 막혀 있어서
  *              같은 대상을 따라가는 CFD 차트를 보여줘요 (값이 선물과 조금 달라요)
  * 한국 기준 금리·한국 국채 10년은 볼 곳이 없어서 펼치기가 없어요.
  */
-import { getJson, getText, num, daysAgo, DXY_CODES, dollarIndex, parseCsv, isoFromUs, treasuryUrl, TENORS, upbitJson } from './sources.js';
+import { getJson, num, daysAgo, DXY_CODES, dollarIndex, TENORS, upbitJson } from './sources.js';
+import { scan } from '../../core/tradingview.js';
 import { isOnline } from '../../core/network.js';
 
 /** 받은 날짜별 값을 이만큼 기억해요 (펼 때마다 요청하지 않게) */
@@ -44,15 +47,35 @@ const GROUPS = {
         return (json?.refRates ?? []).map(x => ({ date: x.effectiveDate, r: num(x.percentRate, '실효 금리') }))
             .sort((a, b) => a.date.localeCompare(b.date));
     },
-    // 미국 재무부 국채 금리: 올해 + 작년 CSV
+    // 미국 국채 금리: 트레이딩뷰 기간 수익률로 그때 금리 되살리기 (그때 = 지금 ÷ (1 + 기간 수익률))
     async treasury() {
-        const year = new Date().getFullYear();
-        const [now, before] = await Promise.all([getText(treasuryUrl(year)), getText(treasuryUrl(year - 1))]);
-        return [...parseCsv(before), ...parseCsv(now)]
-            .map(row => ({ date: isoFromUs(row.Date), r: row }))
+        const res = await scan(TENORS.map(t => t[2]), ['close', 'change_abs', ...UST_PERIODS.map(p => p[1])]);
+        const today = new Date();
+        const at = (row, col) => {
+            const c = row?.close;
+            if (!(c > 0)) return null;
+            if (col === 'close') return c;
+            if (col === 'prev') return typeof row.change_abs === 'number' ? c - row.change_abs : null;
+            return typeof row[col] === 'number' && row[col] > -100 ? c / (1 + row[col] / 100) : null;
+        };
+        return [['지금', 'close', iso(today)], ['전일', 'prev', iso(shiftDays(today, -1))], ...UST_PERIODS.map(([label, col, when]) => [label, col, when(today)])]
+            .map(([label, col, date]) => ({ date, label, r: Object.fromEntries(TENORS.map(([key, , t]) => [key, at(res.get(t), col)])) }))
             .sort((a, b) => a.date.localeCompare(b.date));
     },
 };
+
+/** 미국 국채 기간: [표 이름, 트레이딩뷰 칸, 그 날짜] */
+const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const shiftDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const shiftMonths = (d, n) => { const x = new Date(d); x.setMonth(x.getMonth() + n); return x; };
+const UST_PERIODS = [
+    ['1주 전', 'Perf.W', (d) => iso(shiftDays(d, -7))],
+    ['1달 전', 'Perf.1M', (d) => iso(shiftMonths(d, -1))],
+    ['3달 전', 'Perf.3M', (d) => iso(shiftMonths(d, -3))],
+    ['6달 전', 'Perf.6M', (d) => iso(shiftMonths(d, -6))],
+    ['올해 초', 'Perf.YTD', (d) => `${d.getFullYear() - 1}-12-31`],
+    ['1년 전', 'Perf.Y', (d) => iso(shiftMonths(d, -12))],
+];
 
 /** 업비트 일봉 주소 (to: 이 시각 전까지, UTC) */
 const upbitCandles = (to) => `https://api.upbit.com/v1/candles/days?market=KRW-BTC&count=200${to ? `&to=${encodeURIComponent(to)}` : ''}`;
@@ -173,18 +196,18 @@ export const DETAILS = {
     },
     'fed:effr': { type: 'series', group: 'effr', pick: (r) => r, fmt: pctFmt(), rate: true, note: '뉴욕 연은이 영업일마다 발표하는 실효 금리예요.' },
     ...Object.fromEntries(TENORS.map(([key, label]) => [`ust:${key}`, {
-        type: 'series', group: 'treasury', pick: (r) => parseFloat(r[key]), fmt: pctFmt(), rate: true,
-        note: `미국 재무부가 영업일마다 발표하는 ${label} 국채 금리예요.`,
+        type: 'series', group: 'treasury', sparse: true, pick: (r) => r[key] ?? NaN, fmt: pctFmt(), rate: true,
+        note: `트레이딩뷰 ${label} 국채 금리예요.`,
     }])),
     'ust:spread': {
-        type: 'series', group: 'treasury', pick: (r) => parseFloat(r['10 Yr']) - parseFloat(r['2 Yr']),
+        type: 'series', group: 'treasury', sparse: true, pick: (r) => (r['10 Yr'] ?? NaN) - (r['2 Yr'] ?? NaN),
         fmt: (v) => `${v >= 0 ? '+' : '−'}${fixed(Math.abs(v))}%p`, rate: true, zero: true,
         note: '10년 금리 − 2년 금리예요. 0 아래(역전)면 짧게 빌리는 금리가 더 높다는 뜻이에요.',
     },
 };
 
 /** 펼치기 버튼 글자 */
-export const toggleLabel = (key) => (DETAILS[key]?.type === 'series' ? '차트·일별 시세' : '차트');
+export const toggleLabel = (key) => (DETAILS[key]?.sparse ? '차트·기간별 금리' : DETAILS[key]?.type === 'series' ? '차트·일별 시세' : '차트');
 
 /* ---------- 펼친 칸 그리기 ---------- */
 
@@ -197,10 +220,10 @@ const RANGES = [['1m', '1달', 31], ['3m', '3달', 92], ['1y', '1년', 366]];
 /** 날짜별 값 → [{ date, value }] (값이 숫자가 아닌 날은 빼요) */
 function seriesOf(cfg) {
     const rows = groups[cfg.group]?.rows ?? [];
-    return rows.map(({ date, r }) => {
+    return rows.map(({ date, r, label }) => {
         try {
             const value = cfg.pick(r);
-            return Number.isFinite(value) ? { date, value } : null;
+            return Number.isFinite(value) ? { date, value, label } : null;
         } catch {
             return null;
         }
@@ -216,7 +239,9 @@ function lineSvg(pts, cfg) {
     let max = Math.max(...vals), min = Math.min(...vals);
     if (cfg.zero) { max = Math.max(max, 0); min = Math.min(min, 0); }
     const span = max - min || Math.abs(max) || 1;
-    const x = (i) => L + (W - L - R) * (pts.length === 1 ? 0.5 : i / (pts.length - 1));
+    // 보통은 점 간격이 같고(영업일마다 한 점), 기간별 점(sparse)은 날짜 간격대로
+    const t0 = Date.parse(pts[0].date), t1 = Date.parse(pts.at(-1).date);
+    const x = (i) => L + (W - L - R) * (pts.length === 1 ? 0.5 : cfg.sparse && t1 > t0 ? (Date.parse(pts[i].date) - t0) / (t1 - t0) : i / (pts.length - 1));
     const y = (v) => T + (max - v) / span * (H - T - B);
     const line = pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join('');
     const area = `${line}L${x(pts.length - 1).toFixed(1)},${H - B}L${x(0).toFixed(1)},${H - B}Z`;
@@ -228,7 +253,8 @@ function lineSvg(pts, cfg) {
         return `<circle class="mk-pt" cx="${x(i).toFixed(1)}" cy="${y(pts[i].value).toFixed(1)}" r="2.5"/>
             <text class="axis-label mk-pt-label" x="${tx.toFixed(1)}" y="${(y(pts[i].value) + (above ? -6 : 12)).toFixed(1)}" text-anchor="middle">${above ? '최고' : '최저'} ${cfg.fmt(pts[i].value)}</text>`;
     };
-    const ticks = [0, Math.floor((pts.length - 1) / 2), pts.length - 1];
+    // 기간별 점은 날짜 간격대로라 가운데 점이 끝에 몰려 글자가 겹칠 수 있어서 처음·끝만
+    const ticks = cfg.sparse ? [0, pts.length - 1] : [0, Math.floor((pts.length - 1) / 2), pts.length - 1];
     // 6달이 넘으면 날짜 대신 "25.11"처럼 연·월 (1년 차트에서 11/24 … 11/25가 헷갈리지 않게)
     const long = Date.parse(pts.at(-1).date) - Date.parse(pts[0].date) > 183 * 864e5;
     const tickText = (iso) => (long ? `${iso.slice(2, 4)}.${+iso.slice(5, 7)}` : md(iso));
@@ -271,6 +297,22 @@ function dailyTable(pts, cfg, count) {
     return `
         <table class="year-table mk-daily">
             <thead><tr><th>날짜</th><th>값</th><th>전일 대비</th>${cfg.rate ? '' : '<th>등락률</th>'}</tr></thead>
+            <tbody>${rows.join('')}</tbody>
+        </table>`;
+}
+
+/** 기간별 표 (미국 국채): 기간 · 그때 금리 · 지금과 차이 (bp) */
+function periodTable(pts, cfg) {
+    const now = pts.at(-1).value;
+    const rows = [...pts].reverse().map(p => {
+        const bp = Math.round((now - p.value) * 100);
+        const diff = p === pts.at(-1) ? '<td>—</td>'
+            : `<td class="${bp > 0 ? 'tone-up' : bp < 0 ? 'tone-down' : ''}">${bp > 0 ? '▲' : bp < 0 ? '▼' : '–'} ${Math.abs(bp)}bp</td>`;
+        return `<tr><th>${p.label ?? ''} <small>${md(p.date)}</small></th><td>${cfg.fmt(p.value)}</td>${diff}</tr>`;
+    });
+    return `
+        <table class="year-table mk-daily">
+            <thead><tr><th>기간</th><th>금리</th><th>그때보다 지금</th></tr></thead>
             <tbody>${rows.join('')}</tbody>
         </table>`;
 }
@@ -319,8 +361,9 @@ export function detailHtml(key) {
             <span class="mk-period ${last > first ? 'tone-up' : last < first ? 'tone-down' : ''}">기간 ${periodChg}</span>
         </div>
         <div class="chart-wrap">${lineSvg(shown, cfg)}</div>
-        ${dailyTable(all, cfg, v.rows)}
-        ${v.rows < 30 && all.length > v.rows ? '<button type="button" class="text-btn mk-more" data-detail-more>30일까지 더 보기 ▾</button>' : ''}
+        ${cfg.sparse ? periodTable(all, cfg) : dailyTable(all, cfg, v.rows)}
+        ${cfg.sparse ? '<p class="mk-note">날짜별 값은 브라우저에서 받을 곳이 없어서, 트레이딩뷰 기간 수익률로 그때 금리를 되살렸어요 (그때 = 지금 ÷ (1 + 기간 수익률)). 차트는 그 점들을 이은 선이라 사이 오르내림은 안 보여요.</p>' : ''}
+        ${!cfg.sparse && v.rows < 30 && all.length > v.rows ? '<button type="button" class="text-btn mk-more" data-detail-more>30일까지 더 보기 ▾</button>' : ''}
         <p class="mk-note">${cfg.note ?? '유럽중앙은행 기준가예요 (영업일마다 한 번).'}${g?.status === 'error' ? ' · 새 값을 못 받아서 지난 값이에요' : ''}${
             g?.more === 'loading' && v.range === '1y' ? ' · 1년 치 중 더 오래된 날을 받는 중이에요 (10초쯤)' : ''}${
             g?.more === 'error' && v.range === '1y' ? ' · 업비트는 최근 200일까지만 받았어요' : ''}</p>`;
