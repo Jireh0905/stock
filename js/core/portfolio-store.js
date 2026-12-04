@@ -11,7 +11,7 @@
  * 저장 모양 (version이 바뀌면 load에서 옮겨 적어요)
  *   {
  *     version: 1,
- *     portfolios: [{ id, name, holdings: [보유 종목], assets: [주식 외 자산], trades: [매매 기록], history: [날마다 기록] }],   ← 지금은 하나만 써요 (여러 개는 나중에 화면만 추가)
+ *     portfolios: [{ id, name, holdings: [보유 종목], assets: [주식 외 자산], trades: [매매 기록], history: [날마다 기록], targets: {목표 %}, rebal: {비중 맞추기 설정} }],   ← 지금은 하나만 써요 (여러 개는 나중에 화면만 추가)
  *     quotes: { 'kr:005930': { price, prev, open, session, tradedAt, delay, time }, 'gold:XAU', 'coin:BTC' },   ← 마지막 시세 (오프라인일 때 지난 값)
  *     settings: { commKr, commUs, taxKr, usTax, usDeduction, etfTax, realizedUs, realizedYear },   ← 매도 시뮬레이션 설정 (바꾼 것만)
  *     backups: [{ name, at, kind: 'file' | 'copy' }],   ← 이 기기에서 만든 백업 (기기 데이터 삭제 때 지울 파일을 알려주려고. 백업 파일에는 넣지 않아요)
@@ -21,6 +21,8 @@
  *               etfTax?(국내 ETF: 과세 ETF인지 사용자가 바꾼 값, 없으면 자동 — features/portfolio/etf-tax.js) }
  *   매매 기록 = { id, date: '2026-12-01', side: 'buy' | 'sell' | 'edit'(고침), kind, code, name, price, qty, fx?(미국 환율),
  *               before?·after?(고침: { avg, qty, buyFx } 바꾸기 전·뒤),
+ *   목표 % = { 'kr:005930': 30, 'us:SCHD': 45, 'asset:<자산 id>': 10 } (비중 맞추기, features/portfolio/rebalance.js) — 종목을 빼도 남겨 둬요 (다시 담거나 되돌리면 그대로)
+ *   비중 맞추기 설정 = { scope: 'stock' | 'all', tolerance: 허용 %p, usFrac: 미국 소수점 } (바꾼 것만, 처음 값은 REBAL_DEFAULTS)
  *   주식 외 자산 = 펀드·CMA·채권·금·코인·예금·적금 (모양은 features/portfolio/assets.js). 예전 저장에는 없어서 load에서 빈 목록을 붙여요.
  *   날마다 기록 = { d: '2026-12-01', v: 평가금액, c: 매입금액, kr: 국내 평가금액, us: 미국 평가금액(원), o?: 주식 외 자산(원), fx: 그날 기준 환율 }
  *               (자산 추이 그래프용, 하루 한 줄 — 그날 마지막으로 받은 시세로 덮어써요, features/portfolio/history.js)
@@ -35,7 +37,7 @@ const listeners = new Set();
 /** localStorage를 쓸 수 있는지 (사생활 보호 모드·저장 막힘이면 false → 이 창에서만 기억) */
 let persistent = true;
 
-const empty = () => ({ version: VERSION, portfolios: [{ id: 'main', name: '내 포트폴리오', holdings: [], assets: [], trades: [], history: [] }], quotes: {}, settings: {}, backups: [] });
+const empty = () => ({ version: VERSION, portfolios: [{ id: 'main', name: '내 포트폴리오', holdings: [], assets: [], trades: [], history: [], targets: {}, rebal: {} }], quotes: {}, settings: {}, backups: [] });
 
 function load() {
     try {
@@ -46,7 +48,7 @@ function load() {
         saved.quotes ??= {};
         saved.settings ??= {};
         saved.backups ??= [];
-        saved.portfolios.forEach(p => { p.trades ??= []; p.history ??= []; p.assets ??= []; });
+        saved.portfolios.forEach(p => { p.trades ??= []; p.history ??= []; p.assets ??= []; p.targets ??= {}; p.rebal ??= {}; });
         return saved;
     } catch {
         persistent = false;
@@ -306,6 +308,38 @@ export function resetSettings() {
     persist();
 }
 
+/* ---------- 비중 맞추기 (목표 %, features/portfolio/rebalance.js) ---------- */
+
+/** 비중 맞추기 처음 값: 범위 주식만, 허용 범위 1%p, 미국 정수 주 */
+export const REBAL_DEFAULTS = { scope: 'stock', tolerance: 1, usFrac: false };
+
+/** 목표 % { 'kr:005930': 30, 'asset:<id>': 10 } (바꾸지 말고 아래 함수를 쓰세요) */
+export const getTargets = () => main().targets ?? {};
+
+/** 목표 하나 바꾸기 (pct가 0 이상 숫자가 아니면 그 목표를 지워요 = 빈 칸) */
+export function setTarget(key, pct) {
+    const next = { ...getTargets() };
+    if (Number.isFinite(pct) && pct >= 0) next[key] = pct;
+    else delete next[key];
+    main().targets = next;
+    persist();
+}
+
+/** 목표 통째로 바꾸기 ([지금 비중으로 채우기]·[똑같이 나누기]·[목표 지우기]) */
+export function setTargets(obj) {
+    main().targets = { ...obj };
+    persist();
+}
+
+/** 비중 맞추기 설정 (바꾸지 않은 칸은 처음 값) */
+export const getRebal = () => ({ ...REBAL_DEFAULTS, ...(main().rebal ?? {}) });
+
+/** 비중 맞추기 설정 바꾸기 (예: { scope: 'all' }) */
+export function setRebal(patch) {
+    main().rebal = { ...(main().rebal ?? {}), ...patch };
+    persist();
+}
+
 /* ---------- 기기 저장 데이터 ---------- */
 
 /** 기기에 남길 게 있는지 (보유 종목·주식 외 자산·매매 기록이 하나라도 있으면) */
@@ -323,11 +357,11 @@ export const assetCount = () => state.portfolios.reduce((n, p) => n + (p.assets?
 
 /* ---------- 백업 파일 (features/portfolio/backup.js가 파일로 만들고 읽어요) ---------- */
 
-/** 백업에 넣을 것: 보유 종목·주식 외 자산·매매 기록·설정 (시세는 다시 받으면 돼서 빼요) */
+/** 백업에 넣을 것: 보유 종목·주식 외 자산·매매 기록·목표 %·설정 (시세는 다시 받으면 돼서 빼요) */
 export function exportData() {
     return {
         version: VERSION,
-        portfolios: state.portfolios.map(p => ({ id: p.id, name: p.name, holdings: p.holdings, assets: p.assets ?? [], trades: p.trades ?? [], history: p.history ?? [] })),
+        portfolios: state.portfolios.map(p => ({ id: p.id, name: p.name, holdings: p.holdings, assets: p.assets ?? [], trades: p.trades ?? [], history: p.history ?? [], targets: p.targets ?? {}, rebal: p.rebal ?? {} })),
         settings: state.settings ?? {},
     };
 }
@@ -336,7 +370,7 @@ export function exportData() {
 export function replaceAll(data) {
     state = {
         version: VERSION,
-        portfolios: data.portfolios.map(p => ({ id: p.id, name: p.name, holdings: p.holdings, assets: p.assets ?? [], trades: p.trades ?? [], history: p.history ?? [] })),
+        portfolios: data.portfolios.map(p => ({ id: p.id, name: p.name, holdings: p.holdings, assets: p.assets ?? [], trades: p.trades ?? [], history: p.history ?? [], targets: p.targets ?? {}, rebal: p.rebal ?? {} })),
         quotes: {},
         settings: data.settings ?? {},
         backups: state.backups ?? [],

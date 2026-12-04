@@ -130,6 +130,12 @@ function parseBackup(text, notJson) {
         p.trades ??= [];
         p.history ??= [];   // 자산 추이 기록이 생기기 전 백업도 그대로 받아요
         p.assets ??= [];    // 주식 외 자산이 생기기 전 백업도
+        p.targets ??= {};   // 비중 맞추기 목표 %가 생기기 전 백업도
+        p.rebal ??= {};
+        if (typeof p.targets !== 'object' || Array.isArray(p.targets) || Object.values(p.targets).some(v => !isNum(v) || v < 0 || v > 100)) {
+            throw new Error('비중 맞추기 목표 모양이 달라요');
+        }
+        if (typeof p.rebal !== 'object' || Array.isArray(p.rebal)) throw new Error('비중 맞추기 설정 모양이 달라요');
         if (!Array.isArray(p.assets) || p.assets.some(a => !validAsset(a))) throw new Error('주식 외 자산 모양이 달라요');
         if (!Array.isArray(p.trades)) throw new Error('매매 기록 모양이 달라요');
         if (!Array.isArray(p.history) || p.history.some(x => typeof x?.d !== 'string' || !isNum(x.v) || !isNum(x.c))) {

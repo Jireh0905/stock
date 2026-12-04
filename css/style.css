@@ -2053,8 +2053,8 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
 
 /* ---------- 카드 순서 ----------
  * 휴대폰: pf-col을 풀어서(display: contents) 카드들을 한 줄로 세우고 order로 순서를 정해요
- *   요약 → 기준 환율 → 담기 → 보유 → 한눈에 → 추이 → 배당 → 기록 → 매도 → 백업
- * 넓을 때: 왼쪽(요약·한눈에·추이·배당) + 오른쪽(담기·보유·기록·매도·백업) 두 칸 */
+ *   요약 → 기준 환율 → 담기 → 보유 → 한눈에 → 비중 맞추기 → 추이 → 배당 → 기록 → 매도 → 백업
+ * 넓을 때: 왼쪽(요약·한눈에·비중 맞추기·추이·배당) + 오른쪽(담기·보유·기록·매도·백업) 두 칸 */
 .pf-grid { display: flex; flex-direction: column; }
 .pf-col { display: contents; }
 .pf-grid [data-slot="summary"] { order: 1; }
@@ -2063,6 +2063,7 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
 .pf-grid [data-slot="list"] { order: 4; }
 .pf-grid [data-slot="assets"] { order: 4; }   /* 보유 종목 바로 아래 (같은 order라 HTML 순서) */
 .pf-grid [data-slot="chart"] { order: 5; }
+.pf-grid [data-slot="rebal"] { order: 5; }   /* 한눈에 보기 바로 아래 (같은 order라 HTML 순서) */
 .pf-grid [data-slot="history"] { order: 6; }
 .pf-grid [data-slot="dividend"] { order: 7; }
 .pf-grid [data-slot="log"] { order: 8; }
@@ -2258,6 +2259,54 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
 .pf-sell-settings { margin: 14px -20px 0; }
 .pf-sell-settings + .pf-foot-note { margin-top: 8px; line-height: 1.5; }
 .pf-sell-settings .mini-btn { margin: 0 0 8px; }
+
+/* ---------- 포트폴리오: 비중 맞추기 (portfolio/rebalance-view.js) ---------- */
+.pf-rebal-tabs, .pf-rebal-scope { margin: 0 0 8px; }
+.pf-rebal-mode-note { margin: 0 0 12px; font-size: 0.75rem; line-height: 1.5; color: var(--text-3); word-break: keep-all; }
+.pf-rebal-cash { margin: 4px 0 12px; }
+.pf-rebal-cash .input-wrap input { height: 42px; font-size: 1rem; }   /* 입력칸 글자 16px 이상: 아이폰 확대 방지 */
+.pf-rebal-list { margin: 0; padding: 0; list-style: none; }
+.pf-rebal-list li {
+    display: grid; grid-template-columns: minmax(0, 1fr) 44px 70px 50px; align-items: center; gap: 6px;
+    padding: 6px 0;
+}
+.pf-rebal-list li + li { border-top: 1px dashed var(--border); }
+.pf-rebal-list .pf-rebal-head { padding: 0 0 4px; font-size: 0.6875rem; color: var(--text-3); }
+.pf-rebal-head span:not(:first-child), .pf-rebal-now, .pf-rebal-drift { text-align: right; font-variant-numeric: tabular-nums; }
+.pf-rebal-name { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 0.875rem; font-weight: 600; }
+.pf-rebal-name > span:last-child, .pf-rebal-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-rebal-name .ss-tag { flex-shrink: 0; }
+/* 목표 표는 칸이 좁아서(375px) 이름을 두 줄까지 보여줘요 */
+.pf-rebal-list .pf-rebal-name > span:last-child {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    white-space: normal; word-break: keep-all; overflow-wrap: anywhere; line-height: 1.3; font-size: 0.8125rem;
+}
+.pf-rebal-now { font-size: 0.8125rem; color: var(--text-2); }
+.pf-rebal-target input { height: 36px; padding: 0 22px 0 6px; text-align: right; font-size: 1rem; }
+.pf-rebal-target .unit { font-size: 0.75rem; }
+.pf-rebal-drift { font-size: 0.75rem; font-weight: 600; color: var(--text-3); }
+.pf-rebal-drift.tone-up, .pf-rebal-what.tone-up { color: var(--up); }
+.pf-rebal-drift.tone-down, .pf-rebal-what.tone-down { color: var(--down); }
+.pf-rebal-sum { margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--border); }
+.pf-rebal-sum p { margin: 0 0 8px; font-size: 0.8125rem; color: var(--text-2); word-break: keep-all; }
+.pf-rebal-ok { color: var(--primary); }
+.pf-rebal-warn { color: var(--down); }
+p.pf-rebal-warn { margin: 8px 0; font-size: 0.75rem; line-height: 1.5; word-break: keep-all; }
+.pf-rebal-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.pf-rebal-btns .mini-btn { margin: 0; }
+.pf-rebal-result { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+.pf-rebal-h { margin: 6px 0 4px; font-size: 0.8125rem; font-weight: 700; }
+.pf-rebal-h small { margin-left: 4px; font-weight: 500; color: var(--text-3); }
+.pf-rebal-trades { margin: 0 0 8px; padding: 0; list-style: none; }
+.pf-rebal-trades li { padding: 8px 0; }
+.pf-rebal-trades li + li { border-top: 1px dashed var(--border); }
+.pf-rebal-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pf-rebal-what { flex-shrink: 0; font-size: 0.875rem; font-weight: 700; }
+.pf-rebal-sub { display: flex; justify-content: space-between; gap: 8px; margin-top: 2px; font-size: 0.75rem; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.pf-rebal-sub small { font-size: 0.6875rem; }
+.pf-rebal-holds { margin: 4px 0 0; font-size: 0.75rem; line-height: 1.5; color: var(--text-3); word-break: keep-all; }
+.pf-rebal-holds small { font-size: 0.6875rem; }
+.pf-rebal-frac { align-self: center; }
 
 /* 보유 종목 펼친 칸: 국내 ETF 과세 체크 */
 .pf-etf { margin: 10px 0 14px; padding: 12px; border-radius: var(--radius-sm); background: var(--surface-2); }

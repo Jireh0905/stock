@@ -7,6 +7,7 @@
  *   charts.js ................. 비중 도넛 · 손익 막대
  *   view.js ................... 카드 HTML
  *   sell.js / sell-view.js .... "지금 팔면?" 매도 시뮬레이션 (수수료·거래세·과세 ETF·해외 양도세 합산)
+ *   rebalance.js / rebalance-view.js .. 비중 맞추기 (목표 % → 무엇을 몇 주 팔고 살지, [사고팔기 | 추가 입금만])
  *   etf-tax.js ................ 국내 ETF 과세 자동 분류 (네이버 ETF 분류 번호 + 이름)
  *   trade.js / trade-view.js .. 추가 매수·매도 기록, 매매 기록·실현 손익 카드
  *   backup.js ................. 백업 파일 저장·불러오기
@@ -43,6 +44,8 @@ import { noticeHtml, fxLineHtml, formHtml, summaryHtml, chartHtml, listHtml, emp
 import { SECTIONS, isFolded, foldedHtml, navHtml } from './fold.js';
 import { simulateSell } from './sell.js';
 import { sellHtml, settingText } from './sell-view.js';
+import { itemsOf, rebalance, costsOf, worstOf, fillCurrent, fillEqual } from './rebalance.js';
+import { rebalanceHtml, targetText, driftText } from './rebalance-view.js';
 import { etfTaxOf } from './etf-tax.js';
 import { won, wonPrecise } from '../../core/format.js';
 import { askConfirm, askText, showText } from '../../core/confirm-dialog.js';
@@ -135,6 +138,7 @@ export default {
                         <div data-slot="summary" data-sec="summary"></div>
                         <div data-slot="fx"></div>
                         <div data-slot="chart" data-sec="chart"></div>
+                        <div data-slot="rebal" data-sec="rebal"></div>
                         <div data-slot="history" data-sec="history"></div>
                         <div data-slot="dividend" data-sec="dividend"></div>
                     </div>
@@ -174,8 +178,12 @@ export default {
             histRange: RANGES.some(r => r[0] === ctx.inputs?.histRange) ? ctx.inputs.histRange : '3m',  // 자산 추이: 기간
             divTab: ctx.inputs?.divTab === 'month' ? 'month' : 'stock',                                   // 예상 배당: 종목별·월별
             cur: ctx.inputs?.cur && typeof ctx.inputs.cur === 'object' ? ctx.inputs.cur : {},             // 미국 가격 칸 [$ | ₩]: { avg, buy, sell }
+            rebalMode: ctx.inputs?.rebalMode === 'cash' ? 'cash' : 'trade',                               // 비중 맞추기: 사고팔기·추가 입금만
+            rebalCash: typeof ctx.inputs?.rebalCash === 'string' ? ctx.inputs.rebalCash : '',              // 비중 맞추기: 추가 입금 글자
         };
         const remember = () => ctx.saveInputs({ ...ui });
+        /** 비중 맞추기 설정(<details>)을 펼쳤는지 — HTML에 open을 같이 그려야 다시 그릴 때(허용 범위를 치는 중) 접히지 않아요 */
+        let rebalSetOpen = false;
         // 올해 실현한 해외 손익 칸 (부호는 [이익 | 손실] 버튼, 칸에는 크기만)
         const realized0 = store.getSettings().realizedUs;
         let realizedLoss = realized0 < 0;
@@ -203,6 +211,26 @@ export default {
                 const key = input.dataset.set;
                 if (parseNumber(input.value) !== settings[key]) input.value = settingText(key, settings[key]);
             });
+        };
+        /**
+         * 비중 맞추기 목표 % 칸·허용 범위 칸도 수수료·세율 칸과 같은 방식: 저장된 값과 다르면(커서가 없는 칸만) 저장된 값으로
+         * (다른 탭에서 바꾸거나 백업을 불러오거나 [지금 비중으로 채우기]를 눌렀을 때. 치는 중인 칸은 그대로)
+         */
+        const syncRebalInputs = (targets, rebal) => {
+            view.querySelectorAll('[data-target]').forEach(input => {
+                if (input === document.activeElement) return;
+                const want = targets[input.dataset.target];
+                const now = parseNumber(input.value);
+                if (Number.isFinite(want) ? now !== want : input.value !== '') input.value = targetText(want);
+            });
+            const tol = view.querySelector('[data-rebal-tol]');
+            if (tol && tol !== document.activeElement && parseNumber(tol.value) !== rebal.tolerance) tol.value = targetText(rebal.tolerance);
+        };
+        /** 비중 맞추기 범위 안 항목 (draw와 [채우기] 버튼이 같이 써요) */
+        const rebalBase = () => {
+            const fx = getFx();
+            return itemsOf(evaluate(store.getHoldings(), store.getQuotes(), fx).rows,
+                evaluateAssets(store.getAssets(), store.getQuotes(), fx, today()).rows, store.getRebal().scope, fx);
         };
         /** 국내 종목의 ETF·과세 여부 (목록의 분류 번호 + 사용자가 바꾼 값) */
         const etfOf = (h) => etfTaxOf(h, etfTabs?.get(h.code));
@@ -877,8 +905,26 @@ export default {
                         ? `${res.lines.length}종목 팔면 ${shortKrw(res.receive)} 받아요`
                         : '팔 종목을 고르지 않았어요'));
                 syncSettingInputs(settings);
+                // 비중 맞추기 (목표 % → 팔고 살 것). 수수료·세금은 지금 팔면?과 같은 설정·올해 실현 손익
+                const rebal = store.getRebal();
+                const targets = store.getTargets();
+                const base = itemsOf(ev.rows, av.rows, rebal.scope, fx);
+                const rb = rebalance(base, targets, { mode: ui.rebalMode, cash: parseNumber(ui.rebalCash) || 0, tolerance: rebal.tolerance, usFrac: rebal.usFrac });
+                put('rebal', () => {
+                    const cost = rb.ok ? costsOf(rb, { ...settings, realizedUs: settings.realizedUs + recordedUs }, etfOf, fx) : null;
+                    return rebalanceHtml(base, rb, cost, {
+                        targets, mode: ui.rebalMode, cashText: ui.rebalCash, rebal, setOpen: rebalSetOpen,
+                        hasAssets: assets.some(a => a.type !== 'deposit' && a.type !== 'saving'), hasUs: ev.total.usCount > 0,
+                    });
+                }, () => {
+                    if (!rb.check.ok) return '아직 목표를 정하지 않았어요';
+                    const w = worstOf(base.items, targets);
+                    return w ? `목표에서 가장 먼 종목: ${w.name} ${driftText(w.drift)}` : '';
+                });
+                syncRebalInputs(targets, rebal);
             }
             if (!holdings.length) morph(slot('sell'), '');
+            if (!holdings.length) morph(slot('rebal'), '');
             drawHistory();
             drawDividend();
             drawLog();
@@ -1637,6 +1683,25 @@ export default {
                 remember();
                 return draw();
             }
+            if (t.matches('[data-target]')) {
+                // 목표 %: 빈 칸이면 목표를 지워요 (0%와 달라요). 100이 넘으면 100으로 저장 (백업 검사가 0~100만 받아요)
+                formatInput(t);
+                const v = parseNumber(t.value);
+                store.setTarget(t.dataset.target, v >= 0 ? Math.min(v, 100) : null);   // 저장되면 store 알림으로 다시 그려요
+                return;
+            }
+            if (t.matches('[data-rebal-cash]')) {
+                formatInput(t);
+                ui.rebalCash = t.value;
+                remember();
+                return draw();
+            }
+            if (t.matches('[data-rebal-tol]')) {
+                formatInput(t);
+                const v = parseNumber(t.value);
+                if (v >= 0) store.setRebal({ tolerance: Math.min(v, 100) });
+                return;
+            }
             if (t.matches('[data-set]')) {
                 formatInput(t);
                 const v = parseNumber(t.value);
@@ -1690,6 +1755,8 @@ export default {
                 ui.sellOff = t.checked ? ui.sellOff.filter(x => x !== id) : [...ui.sellOff, id];
                 remember();
                 draw();
+            } else if (t.matches('[data-rebal-frac]')) {
+                store.setRebal({ usFrac: t.checked });
             } else if (t.matches('[data-etf-tax]')) {
                 store.updateHolding(t.dataset.etfTax, { etfTax: t.checked });
             } else if (t.matches('[data-sector]')) {
@@ -1735,6 +1802,23 @@ export default {
                 ui.sellOff = all.dataset.sellAll === '1' ? [] : store.getHoldings().map(h => h.id);
                 remember();
                 return draw();
+            }
+            const rm = t('[data-rebal-mode]');
+            if (rm) { ui.rebalMode = rm.dataset.rebalMode; remember(); return draw(); }
+            const rs = t('[data-rebal-scope]');
+            if (rs) return store.setRebal({ scope: rs.dataset.rebalScope });
+            const rf = t('[data-rebal-fill]');
+            if (rf) {
+                const { items } = rebalBase();
+                const keys = items.map(it => it.key);
+                // 지금 범위 밖 목표(다른 범위·뺀 종목)는 그대로 남겨요
+                const rest = Object.fromEntries(Object.entries(store.getTargets()).filter(([k]) => !keys.includes(k)));
+                if (rf.dataset.rebalFill === 'clear') {
+                    if (!keys.some(k => Number.isFinite(store.getTargets()[k]))) return;
+                    return askConfirm({ title: '목표 지우기', message: '지금 보이는 종목의 목표 %를 모두 지울까요?', ok: '지우기' })
+                        .then(yes => { if (yes) store.setTargets(rest); });
+                }
+                return store.setTargets({ ...rest, ...(rf.dataset.rebalFill === 'now' ? fillCurrent(items) : fillEqual(items)) });
             }
             const sign = t('[data-realized-sign]');
             if (sign) {
@@ -1988,6 +2072,11 @@ export default {
                 ctx.sendTo('stock', { stock: stockOf(h) });
             }
         });
+
+        // 펼치기(<details>)의 toggle은 위로 전달되지 않아서 capture로 받아요
+        view.addEventListener('toggle', (e) => {
+            if (e.target.matches?.('.pf-rebal-settings')) rebalSetOpen = e.target.open;
+        }, true);
 
         // 다른 탭에서 바꾸거나(같은 사이트 두 탭) 기기 저장 데이터를 지우면 다시 그리기
         const stopStore = store.subscribe(() => {
