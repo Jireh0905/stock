@@ -14,6 +14,7 @@
 import { getJson, num, daysAgo, DXY_CODES, dollarIndex, TENORS, upbitJson } from './sources.js';
 import { scan } from '../../core/tradingview.js';
 import { isOnline } from '../../core/network.js';
+import { onReset } from '../../core/session.js';
 
 /** 받은 날짜별 값을 이만큼 기억해요 (펼 때마다 요청하지 않게) */
 const KEEP_MS = 10 * 60 * 1000;
@@ -242,8 +243,9 @@ export const toggleLabel = (key) => (DETAILS[key]?.sparse ? '차트·기간별 �
 
 /* ---------- 펼친 칸 그리기 ---------- */
 
-/** 항목별 화면 상태 (기간 탭·그림 종류·표 줄 수) */
+/** 항목별 화면 상태 (기간 탭·그림 종류·표 줄 수). "지금 모두 초기화" 때는 처음 값으로 */
 const view = {};
+onReset(() => { for (const k of Object.keys(view)) delete view[k]; });
 export const viewOf = (key) => (view[key] ??= { range: '3m', kind: null, rows: 10 });
 
 const RANGES = [['1m', '1달', 31], ['3m', '3달', 92], ['1y', '1년', 366]];

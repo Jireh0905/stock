@@ -2,7 +2,7 @@
  * stock/index.js — 종목 정보 (종목 검색 → 시세·가치·배당·차트 → 계산기로)
  *
  * 검색 한 칸에서 국내·미국을 함께 찾고, 고른 종목으로 국내/해외를 정해요 (예전에는 맨 위 [국내 | 해외] 선택).
- * 휴대폰에서는 탭 [시세 | 차트 | 가치·배당 | 실적·전망]으로 나눠 보여줘요 (넓은 화면은 두 칸에 전부).
+ * 탭 [시세 | 차트 | 가치·배당 | 실적·전망]으로 나눠 보여줘요 (넓은 화면도 같은 탭, 카드는 가운데 한 줄 최대 720px).
  *
  *              국내                                         해외 (미국)
  *   검색 ...... data/stocks.json                             data/us-stocks.json (+ 트레이딩뷰 검색)
@@ -303,7 +303,7 @@ export default {
         const remember = () => ctx.saveInputs({ stock, chart: chartKind, finView, tab });
         if (raw.domestic || raw.global) remember();   // 예전 모양이면 지금 모양으로 한 번 바꿔 저장
 
-        // 휴대폰: 검색 → 탭 줄(위에 붙음) → 고른 탭의 카드. 넓은 화면: 탭 없이 두 칸에 전부 (CSS @container)
+        // 검색 → 탭 줄(위에 붙음) → 고른 탭의 카드. 넓은 화면도 같은 탭이고 카드만 가운데 한 줄(최대 720px, CSS @container)
         // data-of = 이 칸이 보이는 탭
         view.innerHTML = `
             <div class="st-page" data-tab="${tab}">

@@ -38,7 +38,7 @@ export function setupHistorySheet({ onClear }) {
  * @param {Array<{ id: string, label: string, count: number }>} options.scopes - 칩 목록 (2개 미만이면 칩 숨김)
  * @param {string} options.scope - 지금 고른 칩 id
  * @param {Array} options.records - 지금 범위의 기록 목록
- * @param {(record) => string} options.labelOf - 기록 왼쪽 위 작은 글씨 (예: "손익 · 국내")
+ * @param {(record) => string} options.labelOf - 기록 왼쪽 위 작은 글씨 (예: "손익", "손익 · 해외" — 국내는 생략)
  * @param {(scopeId: string) => void} options.onScope - 칩을 눌렀을 때
  * @param {(record) => void} options.onSelect - 기록을 눌렀을 때
  * @param {(record) => void} options.onDelete - ✕를 눌렀을 때

@@ -14,7 +14,7 @@
  *   지수(SERVICE_INDEX): 100배 정수 (529053 → 5,290.53), cv·cr에 부호가 있어요
  *   종목(SERVICE_ITEM): 원 단위, cv·cr은 부호 없이 크기만 → rf(등락 코드)로 방향을 정해요
  *     rf: 1 상한가, 2 상승, 3 보합, 4 하한가, 5 하락
- *   ms: 'OPEN' 장중 / 'CLOSE' 장 마감
+ *   ms: 'OPEN' 장중 / 'CLOSE' 장 마감 / 'PREOPEN' 장 시작 전 (프리마켓은 아래 nxtQuote 설명)
  */
 import { checkNow } from './network.js';
 

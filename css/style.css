@@ -884,11 +884,9 @@ input[type="date"] { min-width: 0; max-width: 100%; }
 .chart .point-label.is-down { fill: var(--down); }
 .chart .point-label.is-up { fill: var(--up); }
 .chart-legend { flex-wrap: wrap; }
-.chart-legend .lg-past, .chart-legend .lg-scenario, .chart-legend .lg-project, .chart-legend .lg-base {
+.chart-legend .lg-project, .chart-legend .lg-base {
     width: 14px; height: 0; border-radius: 0; vertical-align: 3px;
 }
-.chart-legend .lg-past { border-top: 1.5px dashed var(--text-3); }
-.chart-legend .lg-scenario { border-top: 2.5px solid var(--primary); }
 .chart-legend .lg-project { border-top: 2px dotted var(--primary); }
 .chart-legend .lg-base { border-top: 1.5px dashed var(--text-2); }
 .step-result.is-down { color: var(--down); }
@@ -897,7 +895,6 @@ input[type="date"] { min-width: 0; max-width: 100%; }
 .seq-period .input-wrap input { padding-right: 12px; text-align: center; }
 .seq-fields.seq-after { grid-template-columns: 1fr 96px; }
 .seq-fields .segmented.small button { white-space: nowrap; padding: 0 2px; }
-.seq-elapsed { margin-left: 8px; margin-right: auto; font-size: 0.75rem; color: var(--text-3); }
 .segmented.cols-5 { grid-template-columns: repeat(5, 1fr); }
 .segmented button:disabled { opacity: .35; cursor: not-allowed; }
 .chart-views { margin-bottom: 10px; }
@@ -917,11 +914,7 @@ input[type="date"] { min-width: 0; max-width: 100%; }
     scrollbar-width: thin;
 }
 .candle-chart { display: block; width: auto; max-width: none; }
-.chart .row-mark { stroke: var(--text-3); stroke-width: 1; stroke-dasharray: 3 3; }
-.chart .row-mark-label { fill: var(--text-3); font-size: 10px; font-weight: 600; font-family: inherit; }
-.chart .row-mark-label.is-project { fill: var(--primary); }
 .chart .offscreen-base { fill: var(--up); font-size: 10.5px; font-weight: 700; font-family: inherit; }
-.chart-legend .lg-row-mark { width: 0; height: 12px; border-left: 1px dashed var(--text-3); border-radius: 0; vertical-align: -2px; }
 /* 봉 차트: 오르면 빨강, 내리면 파랑. "그 뒤로 매○" 가정 구간은 속이 빈 봉 */
 .chart .candle { cursor: pointer; }
 .chart .candle-hit { fill: transparent; }

@@ -136,7 +136,7 @@ const weekOf = (d) => Math.floor((ms(d) / 864e5 + 3) / 7);
  * @param {{ stocks: Map, assets: Array, perf: Map<string, object>, fxRows: Array|null, quotes: object, fxNow: number, today: string, before: string, daily?: Map<string, Array> }} o
  *   perf: 종목 키('kr:005930') → { close, 'Perf.W', ... } · before: 이 날 전까지만 (날짜별 종가가 있으면 오늘, 없으면 첫 실제 기록 날)
  *   daily: 종목 키 → 날짜별 종가 [['2021-01-04', 83000], ...]
- * @returns {{ entries: Array, from: string|null, cut: boolean, noPrice: string[], closeDays: number }}
+ * @returns {{ entries: Array, from: string|null, cut: boolean, noPrice: string[] }} (실제 종가로 채운 날 수는 부르는 쪽이 px: 'c'로 세요)
  *   cut: 5년보다 앞선 기록이 있어서 5년 전부터 채웠어요 · noPrice: 가격을 못 구한 종목 이름 (빼고 계산)
  */
 export function backfillHistory({ stocks, assets, perf, fxRows, quotes, fxNow, today, before, daily = new Map() }) {

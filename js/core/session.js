@@ -13,13 +13,14 @@
  *     fxView:  'usd' | 'krw',                       해외 결과 세부 금액을 달러/원화 중 무엇으로 볼지 ([$ | 원])
  *     inputCurrency: { '기능.칸이름': 'usd' | 'krw' },   달러 칸마다 고른 입력 통화 ($/₩)
  *     recentStocks: [ { code, name, market } ],     최근 고른 종목 (새것이 앞, 최대 5개)
- *     stockOf: { 기능 id: { code, name, market, price, ... } },   계산기마다 위 종목 검색 줄에서 고른 종목
+ *     stockOf: { '기능 id.시장': { code, name, market, price, ... } },   계산기마다(국내·해외 따로) 위 종목 검색 줄에서 고른 종목 (예: 'profit.domestic')
  *     inputs:  { profit: {...}, split: {...} },     기능별 입력값 (모양은 각 기능이 정함)
  *              국내/해외를 쓰는 기능은 { domestic: {...}, global: {...} } 처럼 시장별로 나눠 저장
  *     records: [ { id, feature, market, time, title, sub, data, result } ]   모든 기능의 기록
  *   }
  *
  * 기록이 바뀌면 subscribe()로 등록한 함수들을 불러줘요.
+ * "지금 모두 초기화"(resetAll) 때는 onReset()으로 등록한 함수도 불러서, 저장소 밖 메모리에만 있는 화면 상태(펼친 차트 등)도 비우게 해요.
  * (MFC의 UpdateAllViews, C#의 event와 같은 역할 → 기록 버튼 숫자, 홈 목록이 함께 갱신)
  */
 import { clockTime } from './format.js';
@@ -28,6 +29,8 @@ const KEY = 'stockTools.session';
 /** 이름이 바뀐 기능의 예전 id → 지금 id (app.js ALIASES와 같아요). 예전 id 기록은 기록 시트에 안 보이고 안 지워져서 읽을 때 바꿔 둬요 */
 const RENAMED = { average: 'split' };
 const listeners = new Set();
+/** "지금 모두 초기화" 때 부를 함수들 (메모리에만 있는 화면 상태 비우기) */
+const resetListeners = new Set();
 let state = load();
 
 function empty() {
@@ -232,11 +235,21 @@ export function clearRecords(features) {
     notify();
 }
 
-/** 모든 기능의 입력값과 기록을 지워요 (창을 새로 연 것과 같은 상태) */
+/**
+ * "지금 모두 초기화": 이 탭의 모든 것을 지워요 (창을 새로 연 것과 같은 상태).
+ * 입력값·기록·기준 환율·국내/해외 선택·고른 종목·화면 설정, 그리고 onReset()으로 등록한 메모리 속 화면 상태까지.
+ * 이 기기에 저장된 것(포트폴리오 localStorage·날짜별 종가 IndexedDB)은 그대로예요 (사용자 결정, docs/60 12-10).
+ */
 export function resetAll() {
     state = empty();
     try {
         sessionStorage.removeItem(KEY);
     } catch (e) { /* 무시 */ }
+    resetListeners.forEach(fn => fn());
     listeners.forEach(fn => fn());
+}
+
+/** "지금 모두 초기화" 때 fn을 불러줘요. 모듈 변수에만 들고 있는 화면 상태(펼친 차트·원화로 친 글자 등)를 비우는 데 써요 */
+export function onReset(fn) {
+    resetListeners.add(fn);
 }

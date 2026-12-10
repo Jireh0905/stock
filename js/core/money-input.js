@@ -14,11 +14,12 @@
  */
 import { won, parseNumber } from './format.js';
 import { formatInput } from './number-input.js';
-import { getFx, getInputCurrency, setInputCurrency } from './session.js';
+import { getFx, getInputCurrency, setInputCurrency, onReset } from './session.js';
 import { dollars, inputText } from './market.js';
 
 /** 원화 칸에 친 글자를 기억해요 (다시 그려도 1,000,000이 999,960으로 바뀌지 않게). 키 → { usd, text } */
 const typed = new Map();
+onReset(() => typed.clear());   // "지금 모두 초기화" 때 함께 비워요
 
 /**
  * container 안의 해외 달러 칸에 $/₩ 버튼을 붙여요. 이미 붙인 칸은 건너뛰어서 여러 번 불러도 돼요.

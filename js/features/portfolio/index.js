@@ -32,7 +32,7 @@ import { createStockSearch, loadStockList } from '../../core/stock-search.js';
 import { loadItems } from '../../core/naver.js';
 import { loadUsQuotes } from '../../core/tradingview.js';
 import { isOnline, onNetworkChange } from '../../core/network.js';
-import { getFx, getFxSource, setFx, hasFx } from '../../core/session.js';
+import { getFx, getFxSource, setFx, hasFx, onReset } from '../../core/session.js';
 import { fetchTodayFx, inputText } from '../../core/market.js';
 import { fxOnDate, fxDateError, averageFx, fxDateLabel } from '../../core/fx-history.js';
 import { parseNumber } from '../../core/format.js';
@@ -78,8 +78,9 @@ const UNDO_MS = 6000;
  * got: 이 창에서 실제로 받은 시세 { 'kr:005930' → 받은 날 } — 오늘 기록은 오늘 받은 시세로만 남겨요 (recordToday)
  */
 const live = { loading: false, error: '', time: 0, got: new Map() };
-/** 이 창에서 오늘 환율을 자동으로 받아 봤는지 (한 번만) */
+/** 이 창에서 오늘 환율을 자동으로 받아 봤는지 (한 번만). "지금 모두 초기화"로 기준 환율이 처음 값이 되면 다시 받아요 */
 let fxTried = false;
+onReset(() => { fxTried = false; });
 /** 오늘 환율을 받는 중 (처음 값 1,300원이 잠깐 보이지 않게, 담기 칸에 "받는 중"으로) */
 let fxLoading = false;
 /** 국내 ETF 분류 번호 (종목 목록에서, 코드 → 번호). 받기 전에는 null → 이름으로 짐작 */
@@ -125,9 +126,9 @@ export default {
     },
 
     mount(view, ctx) {
-        // 순서: 휴대폰은 한 줄로 요약 → 보유 종목 → 한눈에 보기 → 자산 추이 → 배당 → 기록 → 지금 팔면? → 백업
+        // 순서: 휴대폰은 한 줄로 요약 → 종목 담기(열었을 때) → 보유 종목 → 주식 외 자산 → 한눈에 보기 → 비중 맞추기 → 자산 추이 → 배당 → 기록 → 지금 팔면? → 백업
         //       (pf-col을 display: contents로 풀고 CSS order로 섞어요)
-        //       넓은 화면은 왼쪽(요약·한눈에·추이·배당) / 오른쪽(담기·보유·기록·매도·백업) 두 칸
+        //       넓은 화면은 왼쪽(요약·한눈에·비중 맞추기·추이·배당) / 오른쪽(담기·보유·주식 외·기록·매도·백업) 두 칸
         // 종목 담기 칸(검색)은 보유 종목 카드의 [+ 담기]로 열어요. 검색 칸은 한 번 만들어 계속 쓰려고
         // 다시 그리는 카드(보유 종목) 밖에 따로 둬요 (다시 그리면 검색 칸이 지워져서).
         view.innerHTML = `

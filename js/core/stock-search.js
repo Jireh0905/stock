@@ -62,7 +62,7 @@ export function marketLabel(s) {
 const normalize = (s) => s.replace(/\s+/g, '').toLowerCase();
 
 /**
- * 검색: 코드가 같으면 맨 위 → 이름이 같음 → 이름이 그 글자로 시작 → 이름에 들어 있음.
+ * 검색: 코드가 같으면 맨 위 → 이름이 같음 → 코드가 그 글자로 시작 → 이름이 그 글자로 시작 → 이름에 들어 있음.
  * 이름은 한글 이름과 영문 이름(미국) 둘 다 봐요.
  * 같은 순위끼리는 시가총액이 큰 순서 (목록 파일 순서).
  * @returns {Array} 최대 20개
@@ -126,7 +126,7 @@ function highlight(name, query) {
  * 글자를 칠 때마다 목록에서 바로 찾고, ↑↓로 고르고 Enter(또는 누르기)로 골라요.
  * 빈 칸이면 최근 본 종목을 보여줘요.
  * @param {HTMLElement} container
- * @param {{ kind?: 'kr' | 'us', onPick: (stock) => void, autofocus?: boolean, placeholder?: string }} options
+ * @param {{ kind?: 'kr' | 'us' | 'all', onPick: (stock) => void, autofocus?: boolean, placeholder?: string }} options
  * @returns {{ input: HTMLInputElement, clear: () => void }}
  */
 export function createStockSearch(container, { kind = 'kr', onPick, autofocus = false, placeholder }) {

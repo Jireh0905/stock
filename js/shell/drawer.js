@@ -41,7 +41,7 @@ function refreshDeviceBtn() {
 /**
  * 메뉴 버튼·배경·Esc 키·초기화 버튼을 연결해요. 처음에 한 번만 호출.
  * @param {{ onReset: () => void, onDeviceClear: () => void }} handlers
- *   onReset: "지금 모두 초기화"를 확인했을 때 (입력값·기록, sessionStorage)
+ *   onReset: "지금 모두 초기화"를 확인했을 때 (이 기기에 저장된 것 빼고 이 탭의 모든 것: sessionStorage + 메모리 속 화면 상태)
  *   onDeviceClear: "기기 저장 데이터 삭제"를 확인했을 때 (포트폴리오 localStorage는 이미 지운 뒤에 불러요 →
  *                  app.js가 이 탭의 최근 검색 종목·포트폴리오 화면 설정도 지워요)
  */
@@ -55,7 +55,7 @@ export function setupDrawer({ onReset, onDeviceClear }) {
     $('resetBtn').addEventListener('click', async () => {
         const yes = await askConfirm({
             title: '모두 초기화할까요?',
-            message: '모든 기능의 입력값과 계산 기록을 지워요.\n포트폴리오는 그대로 남아요.',
+            message: '모든 기능의 입력값과 계산 기록, 기준 환율, 국내/해외 선택, 고른 종목, 펼친 차트 같은 화면 설정까지 모두 지워요.\n이 기기에 저장한 포트폴리오는 그대로 남아요.',
             ok: '초기화',
         });
         if (yes) onReset();

@@ -168,7 +168,7 @@ function cleanRebal(r) {
 /**
  * 고른 파일을 읽고 검사해요.
  * @param {File} file
- * @returns {Promise<{ data: object, holdings: number, trades: number, savedAt: string | null }>}
+ * @returns {Promise<{ data: object, holdings: number, assets: number, trades: number, days: number, savedAt: string | null }>}
  * @throws 백업 파일이 아니거나 모양이 다르면 (무엇이 이상한지 글자로)
  */
 export async function readBackup(file) {

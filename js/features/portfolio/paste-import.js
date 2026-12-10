@@ -116,7 +116,7 @@ function tokenize(text, trade = false) {
 const ISSUERS = { 뱅가드: 'vanguard', 슈왑: 'schwab', 인베스코: 'invesco', 아이셰어즈: 'ishares', 블랙록: 'ishares', 스테이트스트리트: 'spdr', 'spdr': 'spdr', 'jp모건': 'jpmorgan', 제이피모건: 'jpmorgan', 프로셰어즈: 'proshares', 디렉시온: 'direxion', 피델리티: 'fidelity', 글로벌x: 'global x', 반에크: 'vaneck', 아크: 'ark', 위즈덤트리: 'wisdomtree', 퍼스트트러스트: 'first trust', 야누스: 'janus' };
 const WORDS = { 미국: 'us', 배당: 'dividend', 고배당: 'high dividend', 성장: 'growth', 가치: 'value', 기술: 'technology', 반도체: 'semiconductor', 국채: 'treasury', 채권: 'bond', 단기: 'short', 장기: 'long', 나스닥: 'nasdaq', 다우: 'dow', 소형: 'small', 중형: 'mid', 리츠: 'reit', 전체: 'total', 시장: 'market', 커버드콜: 'premium', 레버리지: 'ultra' };
 
-/** 목록 하나에서 이름으로 찾기 (같음 → 별칭 → 코드 → 이름이 들어 있음) */
+/** 목록 하나에서 이름으로 찾기 (직접 고른 이름(별칭) → 같은 이름 → 코드 → 토스식 미국 ETF 이름 → 이름이 들어 있음) */
 function matchName(raw, lists, aliases) {
     const key = normalize(raw);
     const all = [...(lists.kr?.items ?? []), ...(lists.us?.items ?? [])];

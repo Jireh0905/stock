@@ -11,7 +11,7 @@
  * 한 곳이 실패해도 그 줄만 "불러오지 못했어요 · 다시 시도"가 나오고 나머지는 그대로예요.
  */
 import { SOURCES, TENORS, dollarIndex, GRAMS_PER_OZ, KR_BASE_RATE } from './sources.js';
-import { getFx, setFx } from '../../core/session.js';
+import { getFx, setFx, onReset } from '../../core/session.js';
 import { showToast } from '../../core/toast.js';
 import { clockTime } from '../../core/format.js';
 import { isOnline, onNetworkChange } from '../../core/network.js';
@@ -43,8 +43,9 @@ const state = {};
 const inflight = {};
 /** 마지막으로 모두 불러온 시각 */
 let loadedAt = null;
-/** 펼쳐 둔 항목 (detail.js의 키). 화면을 떠났다 와도 그대로 펼쳐져 있어요 */
+/** 펼쳐 둔 항목 (detail.js의 키). 화면을 떠났다 와도 그대로 펼쳐져 있어요 ("지금 모두 초기화" 때는 접어요) */
 const opened = new Set();
+onReset(() => opened.clear());
 
 /* ---------- 숫자 글자 ---------- */
 

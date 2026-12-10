@@ -12,7 +12,7 @@
  *   {
  *     version: 1,
  *     portfolios: [{ id, name, holdings: [보유 종목], assets: [주식 외 자산], trades: [매매 기록], history: [날마다 기록], targets: {목표 %}, rebal: {비중 맞추기 설정} }],   ← 지금은 하나만 써요 (여러 개는 나중에 화면만 추가)
- *     quotes: { 'kr:005930': { price, prev, open, session, tradedAt, delay, time }, 'gold:XAU', 'coin:BTC' },   ← 마지막 시세 (오프라인일 때 지난 값)
+ *     quotes: { 'kr:005930': { price, prev, open, session, tradedAt, delay, time, dps? (국내 주당 배당금) }, 'gold:XAU', 'coin:BTC' },   ← 마지막 시세 (오프라인일 때 지난 값)
  *     settings: { commKr, commUs, taxKr, usTax, usDeduction, etfTax, realizedUs, realizedYear, divTaxKr, divTaxUs },   ← 매도 시뮬레이션·예상 배당 설정 (바꾼 것만)
  *     backups: [{ name, at, kind: 'file' | 'copy' }],   ← 이 기기에서 만든 백업 (기기 데이터 삭제 때 지울 파일을 알려주려고. 백업 파일에는 넣지 않아요)
  *   }
@@ -370,7 +370,7 @@ export const assetCount = () => state.portfolios.reduce((n, p) => n + (p.assets?
 
 /* ---------- 백업 파일 (features/portfolio/backup.js가 파일로 만들고 읽어요) ---------- */
 
-/** 백업에 넣을 것: 보유 종목·주식 외 자산·매매 기록·목표 %·설정 (시세는 다시 받으면 돼서 빼요) */
+/** 백업에 넣을 것: 보유 종목·주식 외 자산·매매 기록·자산 추이·비중 맞추기 목표 %와 설정·수수료/세율 설정 (시세는 다시 받으면 돼서 빼요) */
 export function exportData() {
     return {
         version: VERSION,

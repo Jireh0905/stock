@@ -58,7 +58,8 @@ export default {
      * 내 배당 탭으로 바꾸고 보유 수량·내 평단만 바꿔요. 주가·배당금·주기는 그대로 둬요.
      *
      * @param {object | null} inputs - 지금 시장의 저장된 입력값
-     * @param {{ buyPrice: number, quantity: number }} payload - 평단(소수 둘째 자리까지)과 보유 수량
+     * @param {{ buyPrice?: number, quantity?: number, price?: number, annualDps?: number, recentDps?: number, freq?: number }} payload
+     *   계산기에서: 평단(소수 둘째 자리까지)과 보유 수량 · 종목 정보에서: 현재가·1년 주당 배당금·최근 1회 배당금·지급 주기
      */
     receive(inputs, { buyPrice, quantity, price: stockPrice, annualDps, recentDps, freq: knownFreq }, market) {
         const values = { ...inputs?.values };

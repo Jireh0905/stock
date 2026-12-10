@@ -350,6 +350,7 @@ $('netStatus').addEventListener('click', async () => {
 
 setupDrawer({
     onReset: () => {
+        historyScope = 'group';   // 기록 시트의 "이 기능만" 선택도 처음 값으로
         session.resetAll();
         render();
         showToast('모두 초기화했어요');

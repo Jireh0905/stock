@@ -51,7 +51,7 @@ export function renderResult(container, r, { onSave, onSendToRecover, onSendToPl
         ${r.type === 'global' ? usdLine(r.net, 'global', true) : ''}
         <span class="rate-pill">${arrow} ${Math.abs(r.rate).toFixed(2)}%</span>
 
-        <!-- 두 줄 구성: 위는 이름·금액, 아래는 어떻게 나온 금액인지 (물타기 "매수 내역"과 같은 모양) -->
+        <!-- 두 줄 구성: 위는 이름·금액, 아래는 어떻게 나온 금액인지 (분할 매매 계산기 "매수 내역"과 같은 모양) -->
         <ul class="buy-lines money-lines">
             <li class="buy-line">
                 <div class="buy-line-top"><span>매수에 쓴 돈</span><b>${won(r.payIn)}원</b></div>

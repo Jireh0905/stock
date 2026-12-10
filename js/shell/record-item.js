@@ -8,7 +8,7 @@
 /**
  * @param {object} record - session.js의 기록 하나
  * @param {{ label: string, onSelect: (record) => void, onDelete?: (record) => void }} options
- *   label: 왼쪽 위 작은 글씨 (예: "국내", "물타기 계산기")
+ *   label: 왼쪽 위 작은 글씨 (예: 기록 시트 "손익 · 해외", 홈 "손익 계산기 · 해외". 국내는 생략)
  * @returns {HTMLLIElement}
  */
 export function createRecordItem(record, { label, onSelect, onDelete }) {
