@@ -1,4 +1,4 @@
-# 사이트 배포: 저장소에서 사이트 파일만 골라(index.html, css, js, data) GitHub Pages에 올려요.
+# 사이트 배포: 저장소에서 사이트 파일만 골라(index.html, css, js, data, 시황 분석 reports + 목록) GitHub Pages에 올려요.
 #
 # 언제 돌아가나요?
 #   - main에 push할 때
@@ -81,9 +81,12 @@ jobs:
 
       - name: 사이트 파일 골라 담기
         run: |
-          mkdir -p _site
+          mkdir -p _site/reports
           cp index.html _site/
           cp -r css js data _site/
+          # 시황 분석 자료(reports/)와 목록(index.json, 저장소에는 없고 여기서 만들어요). 자료가 아직 없어도 빈 목록을 만들어요
+          if [ -d reports ]; then cp -r reports/. _site/reports/; fi
+          python3 tools/build-reports.py reports _site/reports/index.json
           echo "올리는 파일 수: $(find _site -type f | wc -l)"
 
       - name: Pages용으로 묶기

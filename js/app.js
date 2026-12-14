@@ -52,10 +52,14 @@ function showHome() {
 
 /* ---------- 라우터 ---------- */
 
-/** 주소의 #/ 뒤 글자로 기능을 찾아요. 없거나 준비 중이면 null(홈) */
+/** 기능 id 뒤의 주소 (예: #/report/2026-12-10 → '2026-12-10'). ctx.route로 넘겨줘요 */
+let route = '';
+
+/** 주소의 #/ 뒤 첫 마디로 기능을 찾아요. 없거나 준비 중이면 null(홈) */
 function findRoute() {
-    const id = location.hash.replace(/^#\/?/, '');
-    if (ALIASES[id]) history.replaceState(null, '', `#/${ALIASES[id]}`); // 예: #/average → #/split
+    const [id, ...rest] = location.hash.replace(/^#\/?/, '').split('/');
+    route = rest.join('/');
+    if (ALIASES[id]) history.replaceState(null, '', `#/${[ALIASES[id], ...rest].join('/')}`); // 예: #/average → #/split
     return featureById(id);
 }
 
@@ -189,6 +193,7 @@ function createContext(feature, received = null) {
         },
         sendTo: (targetId, payload) => sendTo(feature.id, targetId, payload),
         received,
+        route,
     };
 }
 

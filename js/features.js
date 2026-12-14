@@ -22,6 +22,7 @@
  *   ctx.addRecord(r)     기록 저장하기
  *   ctx.sendTo(id, v)    다른 기능으로 값 넘기기
  *   ctx.received         다른 기능이 방금 넘겨준 값 (없으면 null)
+ *   ctx.route            주소에서 기능 id 뒤의 글자 (예: #/report/2026-12-10 → '2026-12-10', 없으면 '')
  */
 import profit from './features/profit/index.js';
 import split from './features/split/index.js';
@@ -31,6 +32,7 @@ import dividend from './features/dividend/index.js';
 import saving from './features/saving/index.js';
 import recover from './features/recover/index.js';
 import fx from './features/fx/index.js';
+import report from './features/report/index.js';
 import stock from './features/stock/index.js';
 import portfolio from './features/portfolio/index.js';
 
@@ -43,6 +45,7 @@ export const FEATURES = [
     saving,
     recover,
     fx,     // 시장 지표: 계산기가 아니라 '정보' 묶음 (records: false → 기록 버튼 없음)
+    report, // 시황 분석: 거래일마다 올리는 시황 자료 게시판 (reports/ 폴더)
     stock,  // 종목 정보: 국내 종목 검색 → 시세·가치·차트 → 계산기로
     portfolio,  // 포트폴리오: 국내·미국 보유 종목 (이 기기에 저장, core/portfolio-store.js)
     // 아직 만들지 않은 기능은 mount 없이 soon: true로 넣으면 메뉴에 "준비 중"으로 보여요

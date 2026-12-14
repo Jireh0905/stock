@@ -12,6 +12,7 @@ MFC로 치면 빌드가 실패하면 설치 파일을 만들지 않는 것과 �
   4. js 안에서 불러 쓰는 data/ 파일이 실제로 있는지
   5. 이름 있는 import(import { a, b } from './x.js', import x from './x.js')의 이름을 그 파일이 실제로 export하는지
      (export function/const/let/class, export { ... }, export default 를 글자로 찾아요. export * 가 있는 파일은 건너뛰어요)
+  6. 시황 분석 자료(reports/)로 목록을 만들 수 있는지 (tools/build-reports.py). 이름이 규칙에 안 맞는 파일은 [주의]만 하고 통과해요
 JS 문법 검사는 GitHub 서버의 Node로 따로 해요 (이 PC에는 Node가 없어서 여기서는 안 해요).
 파이썬 기본 기능만 써요 (설치할 것 없음).
 """
@@ -180,6 +181,24 @@ def check_js():
     return count
 
 
+def check_reports():
+    """시황 분석: 배포 때와 같은 tools/build-reports.py로 목록을 만들어 봐요"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('build_reports', os.path.join(ROOT, 'tools', 'build-reports.py'))
+    mod = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(mod)
+        data, warnings = mod.build(os.path.join(ROOT, 'reports'))
+    except Exception as e:   # 목록을 못 만들면 배포 때도 실패해요
+        errors.append(f'reports/: 시황 분석 목록을 만들지 못해요 ({e})')
+        return 0
+    for w in warnings:
+        print(f'[주의] reports/{w}')
+    if os.path.exists(os.path.join(ROOT, 'reports', 'index.json')):
+        print('[주의] reports/index.json은 배포 때 새로 만들어서 덮어써요 (저장소에 올리지 않아도 돼요)')
+    return len(data['items'])
+
+
 def main():
     # 윈도우 터미널에서도 한글이 깨지지 않게 (GitHub 서버는 원래 UTF-8)
     if hasattr(sys.stdout, 'reconfigure'):
@@ -187,12 +206,13 @@ def main():
     check_json()
     check_index()
     n = check_js()
+    r = check_reports()
     if errors:
         print(f'검사 실패: {len(errors)}개')
         for e in errors:
             print('  - ' + e)
         sys.exit(1)
-    print(f'검사 통과: data JSON 2개, index.html, js {n}개')
+    print(f'검사 통과: data JSON 2개, index.html, js {n}개, 시황 분석 글 {r}개')
 
 
 if __name__ == '__main__':
