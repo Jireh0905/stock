@@ -31,7 +31,8 @@ import * as store from '../../core/portfolio-store.js';
 import { createStockSearch, loadStockList } from '../../core/stock-search.js';
 import { loadItems } from '../../core/naver.js';
 import { loadUsQuotes } from '../../core/tradingview.js';
-import { isOnline, onNetworkChange } from '../../core/network.js';
+import { isOnline, onNetworkChange, netFetch } from '../../core/network.js';
+import { targetsFrom } from '../famous/compare.js';
 import { getFx, getFxSource, setFx, hasFx, onReset } from '../../core/session.js';
 import { fetchTodayFx, inputText } from '../../core/market.js';
 import { fxOnDate, fxDateError, averageFx, fxDateLabel } from '../../core/fx-history.js';
@@ -85,6 +86,9 @@ onReset(() => { fxTried = false; });
 let fxLoading = false;
 /** 국내 ETF 분류 번호 (종목 목록에서, 코드 → 번호). 받기 전에는 null → 이름으로 짐작 */
 let etfTabs = null;
+/** 유명 포트폴리오 목록 [{ id, name }] (비중 맞추기 [유명 포트폴리오 비율로] 고르기). 받기 전·못 받으면 null */
+let famousList = null;
+let famousLoading = false;
 
 /** 보유 종목 → 검색·종목 정보에서 쓰는 종목 모양 */
 const stockOf = (h) => (h.kind === 'us'
@@ -254,6 +258,7 @@ export default {
         let editValues = {};          // 펼친 칸 글자
         let editError = '';
         let removed = null;           // 되돌리기용 { type: 'holding' | 'trade', item, index, text }
+        let rebalApplied = null;      // 유명 포트폴리오 비율로 목표를 바꿨을 때 { name, before } (비중 맞추기 카드의 되돌리기 줄)
         let undoTimer = 0;
         let detailMode = 'buy';       // 펼친 칸의 탭: 'buy' 추가 매수 · 'sell' 매도 기록 · 'edit' 고치기
         let tradeValues = {};         // 추가 매수·매도 칸 글자 { date, price, qty, fx, fxAuto, fxNote }
@@ -951,7 +956,7 @@ export default {
                 put('rebal', () => {
                     const cost = rb.ok ? costsOf(rb, { ...settings, realizedUs: settings.realizedUs + recordedUs }, etfOf, fx) : null;
                     return rebalanceHtml(base, rb, cost, {
-                        targets, mode: ui.rebalMode, cashText: ui.rebalCash, rebal, setOpen: rebalSetOpen,
+                        targets, mode: ui.rebalMode, cashText: ui.rebalCash, rebal, setOpen: rebalSetOpen, famous: famousList, applied: rebalApplied,
                         hasAssets: assets.some(a => a.type !== 'deposit' && a.type !== 'saving'), hasUs: ev.total.usCount > 0,
                     });
                 }, () => {
@@ -1528,6 +1533,50 @@ export default {
             if (r) setUndo({ type: 'trade', ...r, text: `${t.name} ${SIDE_NAMES[t.side]} 기록을 지웠어요` });
         }
 
+        /** 유명 포트폴리오 목록 받기 (비중 맞추기 카드의 [유명 포트폴리오 비율로]용, 한 번만) */
+        function loadFamous() {
+            if (famousList || famousLoading || !isOnline()) return;
+            famousLoading = true;
+            netFetch('data/gurus/index.json', { cache: 'no-cache' })
+                .then(res => (res.ok ? res.json() : null))
+                .then(data => {
+                    const items = Array.isArray(data?.items) ? data.items : [];
+                    famousList = items.filter(x => typeof x?.id === 'string').map(x => ({ id: x.id, name: String(x.name ?? x.id) }));
+                    if (view.isConnected) draw();
+                })
+                .catch(err => console.warn('[포트폴리오] 유명 포트폴리오 목록:', err))
+                .finally(() => { famousLoading = false; });
+        }
+
+        /** [유명 포트폴리오 비율로] 고름: 같이 가진 종목끼리만 그쪽 비율로 (famous/compare.js) → 확인 → 목표 저장 + 되돌리기 줄 */
+        async function fillFromFamous(id) {
+            let d;
+            try {
+                const res = await netFetch(`data/gurus/${encodeURIComponent(id)}.json`, { cache: 'no-cache' });
+                if (!res.ok) throw new Error(`응답 ${res.status}`);
+                d = await res.json();
+            } catch (err) {
+                console.warn('[포트폴리오] 유명 포트폴리오:', err);
+                return showToast('유명 포트폴리오 자료를 받지 못했어요');
+            }
+            const base = rebalBase();
+            const plan = targetsFrom(base, d, 'common');
+            if (!plan) return showToast(`${d.name}와 같이 가진 종목이 없어요`);
+            const yes = await askConfirm({
+                title: '비중 맞추기 목표 바꾸기',
+                message: `같이 가진 종목끼리만 ${d.name} 비율로 나눠요. 나머지 종목은 지금 비중 그대로예요.\n`
+                    + plan.rows.filter(r => r.touched).map(r => `· ${r.name} ${r.target.toFixed(1)}%`).join('\n')
+                    + '\n(그쪽에 없는 종목을 정리하는 방식은 유명 포트폴리오 화면에서 고를 수 있어요)',
+                ok: '적용',
+            });
+            if (!yes || !view.isConnected) return;
+            const before = { ...store.getTargets() };
+            const keys = new Set(base.items.map(it => it.key));
+            const rest = Object.fromEntries(Object.entries(before).filter(([k]) => !keys.has(k)));
+            rebalApplied = { name: d.name, before };
+            store.setTargets({ ...rest, ...plan.targets });
+        }
+
         function setUndo(u) {
             removed = u;
             clearTimeout(undoTimer);
@@ -1824,6 +1873,10 @@ export default {
                 store.setRebal({ usFrac: t.checked });
             } else if (t.matches('[data-etf-tax]')) {
                 store.updateHolding(t.dataset.etfTax, { etfTax: t.checked });
+            } else if (t.matches('[data-rebal-famous]')) {
+                const id = t.value;
+                t.value = '';
+                if (id) fillFromFamous(id);
             } else if (t.matches('[data-sector]')) {
                 // 섹터 직접 지정 (자동과 같은 걸 고르면 직접 지정을 지워요)
                 const h = store.getHoldings().find(x => x.id === t.dataset.sector);
@@ -1872,8 +1925,16 @@ export default {
             if (rm) { ui.rebalMode = rm.dataset.rebalMode; remember(); return draw(); }
             const rs = t('[data-rebal-scope]');
             if (rs) return store.setRebal({ scope: rs.dataset.rebalScope });
+            if (t('[data-rebal-undo]') && rebalApplied) {
+                store.setTargets(rebalApplied.before);
+                rebalApplied = null;
+                showToast('이전 목표로 되돌렸어요');
+                return draw();
+            }
+            if (t('[data-rebal-applied-close]')) { rebalApplied = null; return draw(); }
             const rf = t('[data-rebal-fill]');
             if (rf) {
+                rebalApplied = null;
                 const { items } = rebalBase();
                 const keys = items.map(it => it.key);
                 // 지금 범위 밖 목표(다른 범위·뺀 종목)는 그대로 남겨요
@@ -2217,6 +2278,16 @@ export default {
                     fillHistory(true, true);
                 }, 3000);
             }
+        }
+
+        // 유명 포트폴리오 목록 ([유명 포트폴리오 비율로] 고르기)
+        if (store.getHoldings().length) loadFamous();
+
+        // 유명 포트폴리오에서 "비중 맞추기에 적용"으로 왔으면: 목표는 이미 바뀌었어요 → 비중 맞추기 카드를 펼치고 되돌리기 줄
+        const fromFamous = ctx.received?.payload?.rebalFrom;
+        if (fromFamous) {
+            rebalApplied = { name: String(fromFamous.name ?? ''), before: fromFamous.before ?? {} };
+            requestAnimationFrame(() => jump('rebal'));
         }
 
         // 종목 정보에서 "포트폴리오에 담기 / 보기"로 왔으면: 담기 칸을 열거나, 담긴 종목을 펼쳐요

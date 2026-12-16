@@ -4,6 +4,7 @@
 import { escapeHtml } from '../../core/stock-search.js';
 import { donutHtml } from '../portfolio/charts.js';
 import { SECTOR_KO } from '../portfolio/sector.js';
+import { TARGET_MODES } from './compare.js';
 
 /** 종류: [키, 글자] (목록에서 이 순서로 묶어요) */
 export const KINDS = [['pension', '연기금'], ['fund', '기관'], ['investor', '유명 투자자']];
@@ -215,7 +216,7 @@ export function detailHtml(d, o) {
 /**
  * 내 포트폴리오와 비교 카드
  * @param {object | null} res - compare 결과 (내 종목이 없으면 null)
- * @param {{ d: object, scope: 'same'|'all', hasHoldings: boolean, myCount: number, quoteTime: number, sectorState: 'loading'|'ok'|'error' }} o
+ * @param {{ d: object, scope: 'same'|'all', hasHoldings: boolean, myCount: number, quoteTime: number, sectorState: 'loading'|'ok'|'error', planHtml?: string }} o
  */
 export function compareHtml(res, o) {
     const d = o.d;
@@ -282,9 +283,41 @@ export function compareHtml(res, o) {
             ${missing}
             <h4 class="fm-cmp-sub">섹터 비교</h4>
             ${sectors}
+            ${o.planHtml ?? ''}
             <p class="pf-foot-note">내 비중은 ${o.scope === 'same' ? `내 ${marketWord} 주식 ${o.myCount}종목` : `내 주식 ${o.myCount}종목`}의 원화 평가액으로 냈어요${whenText ? ` (시세: ${whenText}, 내 포트폴리오를 마지막으로 연 때)` : ''}. 펀드·예금 같은 주식 외 자산은 빼요.
                 내 ETF는 안에 담긴 종목을 몰라서 ETF 한 종목으로 맞춰요. 계산은 이 기기 안에서만 해요.</p>
         </section>`;
+}
+
+/**
+ * 비교 카드 아래 "이 비율로 목표 만들기" (내 포트폴리오 비중 맞추기 목표 미리 보기 + 적용 버튼)
+ * @param {object | null} plan - compare.js targetsFrom 결과 (같이 가진 종목이 없으면 null)
+ * @param {{ name: string, mode: 'common'|'trim', scopeAll: boolean }} o - scopeAll: 비중 맞추기 범위가 주식 + 주식 외 자산
+ */
+export function targetPlanHtml(plan, o) {
+    const modes = TARGET_MODES.map(([k, t]) => `<button type="button" role="tab" data-fm-tmode="${k}" aria-selected="${k === o.mode}">${t}</button>`).join('');
+    const head = `
+        <h4 class="fm-cmp-sub">이 비율로 목표 만들기</h4>
+        <p class="rp-desc">내 포트폴리오 <b>비중 맞추기</b>의 목표 %를 ${escapeHtml(o.name)} 비율로 채워요. 가진 종목 안에서만 바꿔요 (새 종목 사기는 없어요).</p>`;
+    if (!plan) return `${head}<p class="rp-msg">같이 가진 종목이 없어서 목표를 만들 수 없어요.</p>`;
+    const rows = plan.rows.map(r => `
+        <li class="${r.touched ? '' : 'is-same'}">
+            <span>${escapeHtml(r.name)}</span>
+            <span>${r.cur.toFixed(1)}% → ${r.touched ? `<b class="${r.target === 0 ? 'is-zero' : ''}">${r.target === 0 ? '0% (전량 매도)' : `${r.target.toFixed(1)}%`}</b>` : `${r.target.toFixed(1)}% <small>그대로</small>`}</span>
+        </li>`).join('');
+    return `
+        ${head}
+        <div class="segmented small fm-seg fm-tmode" role="tablist" aria-label="목표 만드는 방식">${modes}</div>
+        <p class="pf-foot-note">${o.mode === 'common'
+        ? '같이 가진 종목들의 지금 비중 합은 그대로 두고, 그 안의 비율만 그쪽처럼 나눠요. 나머지 종목은 지금 비중 그대로예요.'
+        : '그쪽과 같은 시장의 내 종목 비중 합을 같이 가진 종목에만 그쪽 비율로 나눠요. 그쪽에 없는 같은 시장 종목은 0%(전량 매도)가 돼요.'}
+            다른 시장 종목${o.scopeAll ? '과 주식 외 자산' : ''}은 지금 비중 그대로예요.</p>
+        <ul class="rows rows-tight fm-plan">
+            <li class="fm-plan-head"><span>종목</span><span>지금 → 목표</span></li>
+            ${rows}
+        </ul>
+        <button type="button" class="save-btn fm-apply" data-fm-apply>비중 맞추기에 적용</button>
+        <p class="pf-foot-note">적용하면 지금 정해 둔 목표 %를 이 값으로 바꾸고 내 포트폴리오 비중 맞추기로 가요. 거기서 [되돌리기]로 이전 목표로 돌아갈 수 있어요.</p>`;
 }
 
 export function notFoundHtml() {

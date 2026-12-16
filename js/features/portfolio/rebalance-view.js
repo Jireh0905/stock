@@ -38,7 +38,9 @@ const HOLD_TEXT = {
  * @param {object} base - rebalance.itemsOf 결과
  * @param {object} res - rebalance.rebalance 결과 (ok가 false면 reason)
  * @param {object | null} cost - rebalance.costsOf 결과 (res.ok일 때)
- * @param {{ targets: object, mode: 'trade' | 'cash', cashText: string, rebal: { scope, tolerance, usFrac }, hasAssets: boolean, hasUs: boolean, setOpen: boolean }} st
+ * @param {{ targets: object, mode: 'trade' | 'cash', cashText: string, rebal: { scope, tolerance, usFrac }, hasAssets: boolean, hasUs: boolean, setOpen: boolean,
+ *           famous: Array<{ id, name }> | null, applied: { name } | null }} st
+ *   famous: 유명 포트폴리오 목록 ([유명 포트폴리오 비율로] 고르기, 받기 전에는 null) · applied: 방금 유명 포트폴리오 비율로 목표를 바꿨으면 그 이름 (되돌리기 줄)
  *   setOpen: 설정을 펼쳐 두었는지 (index.js가 기억해요). 다시 그리기(morph)는 펼친 <details>를 그대로 두지만,
  *            카드를 접었다 펴거나 종목이 0개 → 1개가 되어 카드가 새로 만들어질 때도 펼친 채로 보이게 HTML에 같이 그려요.
  */
@@ -63,8 +65,11 @@ export function rebalanceHtml(base, res, cost, st) {
                 <span class="input-wrap"><input data-rebal-cash inputmode="numeric" data-int autocomplete="off" placeholder="0"
                     value="${escapeHtml(st.cashText)}"><span class="unit">원</span></span>
             </label>
+            ${st.applied ? `<div class="pf-rebal-applied" role="status"><span><b>${escapeHtml(st.applied.name)}</b> 비율로 목표를 바꿨어요</span>
+                <button type="button" class="mini-btn" data-rebal-undo>이전 목표로 되돌리기</button>
+                <button type="button" class="text-btn" data-rebal-applied-close aria-label="안내 닫기">닫기</button></div>` : ''}
             ${listHtml(base, st)}
-            ${sumHtml(res.check)}
+            ${sumHtml(res.check, st)}
             ${resultHtml(base, res, cost, st)}
             ${settingsHtml(st)}
             <p class="pf-foot-note">어림 계산이에요. 지금 시세(미국은 기준 환율)로 계산해서, 실제로 사고팔 때 가격이 움직이면 조금 달라져요.
@@ -95,8 +100,8 @@ function listHtml(base, st) {
         </ul>`;
 }
 
-/** 목표 합계 줄 + 채우기 버튼 */
-function sumHtml(check) {
+/** 목표 합계 줄 + 채우기 버튼 (+ 유명 포트폴리오 비율로 채우기: famous/compare.js targetsFrom, 같이 가진 종목끼리만) */
+function sumHtml(check, st) {
     const left = Math.round((100 - check.sum) * 100) / 100;
     const msg = check.ok
         ? `<b class="pf-rebal-ok">목표 합계 100% ✓</b>`
@@ -110,6 +115,10 @@ function sumHtml(check) {
                 <button type="button" class="mini-btn" data-rebal-fill="now">지금 비중으로 채우기</button>
                 <button type="button" class="mini-btn" data-rebal-fill="equal">똑같이 나누기</button>
                 <button type="button" class="mini-btn" data-rebal-fill="clear">목표 지우기</button>
+                ${st.famous?.length ? `<select class="mini-btn pf-rebal-famous" data-rebal-famous aria-label="유명 포트폴리오 비율로 채우기">
+                    <option value="">유명 포트폴리오 비율로…</option>
+                    ${st.famous.map(f => `<option value="${escapeHtml(f.id)}">${escapeHtml(f.name)}</option>`).join('')}
+                </select>` : ''}
             </div>
         </div>`;
 }

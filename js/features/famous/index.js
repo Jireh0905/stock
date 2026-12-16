@@ -12,17 +12,24 @@
  * 내 포트폴리오와 비교 (compare.js): 이 기기에 저장한 내 포트폴리오(core/portfolio-store.js)를 읽기만 해요.
  *   평가는 portfolio/calc.js evaluate(마지막으로 받은 시세 + 기준 환율), 섹터는 portfolio/sector.js sectorOf
  *   (직접 고른 섹터 우선, 나머지는 트레이딩뷰에서 받아요). 내 데이터는 밖으로 보내지 않아요 (트레이딩뷰에는 종목 이름만).
+ * 이 비율로 목표 만들기 (3단계): 내 포트폴리오 비중 맞추기 범위(portfolio/rebalance.js itemsOf)로 목표 %를 만들어 미리 보여 주고,
+ *   [비중 맞추기에 적용] → 확인 → 목표 저장(store.setTargets) → 내 포트폴리오로 넘기기 { rebalFrom: { name, before } }
+ *   (내 포트폴리오가 비중 맞추기 카드를 펼치고 [되돌리기]를 보여줘요).
  */
 import { netFetch, isOnline, onNetworkChange } from '../../core/network.js';
 import { loadStockList } from '../../core/stock-search.js';
-import { getHoldings, getQuotes } from '../../core/portfolio-store.js';
+import { getHoldings, getQuotes, getAssets, getRebal, getTargets, setTargets } from '../../core/portfolio-store.js';
+import { askConfirm } from '../../core/confirm-dialog.js';
 import { getFx } from '../../core/session.js';
 import { scan } from '../../core/tradingview.js';
 import { evaluate } from '../portfolio/calc.js';
+import { evaluateAssets } from '../portfolio/assets.js';
+import { itemsOf } from '../portfolio/rebalance.js';
+import { today } from '../portfolio/trade.js';
 import { sectorOf } from '../portfolio/sector.js';
 import { tickerOf } from '../portfolio/perf-data.js';
-import { listHtml, detailHtml, notFoundHtml, compareHtml, sectorName } from './view.js';
-import { myWeights, compare } from './compare.js';
+import { listHtml, detailHtml, notFoundHtml, compareHtml, targetPlanHtml, sectorName } from './view.js';
+import { myWeights, compare, targetsFrom } from './compare.js';
 
 const BASE = 'data/gurus/';
 /** 받은 지 이만큼 안 됐으면 다시 받지 않아요 (자료는 일주일에 한 번 바뀌어요) */
@@ -79,6 +86,12 @@ function myPortfolio() {
     const { rows } = evaluate(holdings, quotes, getFx());
     const quoteTime = Math.max(0, ...rows.map(r => r.q?.time ?? 0));
     return { rows, quoteTime };
+}
+
+/** 내 포트폴리오 비중 맞추기 범위 안 항목 (내 포트폴리오 화면의 rebalBase와 같은 계산) */
+function rebalBase() {
+    const fx = getFx();
+    return itemsOf(evaluate(getHoldings(), getQuotes(), fx).rows, evaluateAssets(getAssets(), getQuotes(), fx, today()).rows, getRebal().scope, fx);
 }
 
 /** 내 종목 섹터 이름 (한글, 내 포트폴리오 [섹터별]과 같은 글자). 아직 모르면 null */
@@ -194,6 +207,7 @@ function mountDetail(view, ctx, id) {
     let chart = saved.chart === 'pie' ? 'pie' : 'bar';
     let by = saved.by === 'sector' ? 'sector' : 'stock';
     let scope = saved.scope === 'all' ? 'all' : 'same';
+    let tmode = saved.tmode === 'trim' ? 'trim' : 'common';
     let data = null;
     view.innerHTML = '<div class="rp-page"><section class="card"><p class="rp-msg">불러오는 중…</p></section></div>';
 
@@ -202,7 +216,8 @@ function mountDetail(view, ctx, id) {
         const mine = myWeights(rows, scope, data.market);
         const res = mine.items.length ? compare(mine, data, mySectorLabel, sectorName) : null;
         if (rows.length) loadMySectors(rows, () => { if (view.isConnected && data) draw(); });
-        return compareHtml(res, { d: data, scope, hasHoldings: rows.length > 0, myCount: mine.items.length, quoteTime, sectorState: mySectorState });
+        const planHtml = rows.length ? targetPlanHtml(targetsFrom(rebalBase(), data, tmode), { name: data.name, mode: tmode, scopeAll: getRebal().scope === 'all' }) : '';
+        return compareHtml(res, { d: data, scope, hasHoldings: rows.length > 0, myCount: mine.items.length, quoteTime, sectorState: mySectorState, planHtml });
     };
     const draw = () => {
         view.innerHTML = detailHtml(data, { all, chart, by, compare: compareCard() });
@@ -227,14 +242,39 @@ function mountDetail(view, ctx, id) {
     };
     show();
 
+    /** [비중 맞추기에 적용]: 확인 → 목표 저장 → 내 포트폴리오 비중 맞추기로 (이전 목표는 넘겨서 [되돌리기]) */
+    const applyTargets = async () => {
+        const base = rebalBase();
+        const plan = data && targetsFrom(base, data, tmode);
+        if (!plan) return;
+        const zero = plan.rows.filter(r => r.touched && r.target === 0).length;
+        const yes = await askConfirm({
+            title: '비중 맞추기 목표 바꾸기',
+            message: `내 포트폴리오 비중 맞추기의 목표 %를 ${data.name} 비율로 바꿀까요?\n`
+                + plan.rows.filter(r => r.touched).map(r => `· ${r.name} ${r.target.toFixed(1)}%`).join('\n')
+                + (zero ? `\n목표 0%인 ${zero}종목은 비중 맞추기에서 전량 매도로 계산돼요.` : '')
+                + '\n지금 목표는 내 포트폴리오에서 [되돌리기]로 돌아갈 수 있어요.',
+            ok: '적용',
+        });
+        if (!yes || !view.isConnected) return;
+        const before = { ...getTargets() };
+        const keys = new Set(base.items.map(it => it.key));
+        // 지금 범위 밖 목표(다른 범위·뺀 종목)는 그대로 남겨요 (내 포트폴리오 [채우기] 버튼과 같아요)
+        const rest = Object.fromEntries(Object.entries(before).filter(([k]) => !keys.has(k)));
+        setTargets({ ...rest, ...plan.targets });
+        ctx.sendTo('portfolio', { rebalFrom: { name: data.name, before } });
+    };
+
     view.addEventListener('click', async (e) => {
         if (e.target.closest('[data-fm-retry]')) return show();
-        const pick = e.target.closest('[data-fm-chart], [data-fm-by], [data-fm-scope]');
+        if (e.target.closest('[data-fm-apply]')) return applyTargets();
+        const pick = e.target.closest('[data-fm-chart], [data-fm-by], [data-fm-scope], [data-fm-tmode]');
         if (pick && !pick.disabled) {
             if (pick.dataset.fmChart) chart = pick.dataset.fmChart;
             if (pick.dataset.fmBy) by = pick.dataset.fmBy;
             if (pick.dataset.fmScope) scope = pick.dataset.fmScope;
-            Object.assign(saved, { chart, by, scope });
+            if (pick.dataset.fmTmode) tmode = pick.dataset.fmTmode;
+            Object.assign(saved, { chart, by, scope, tmode });
             ctx.saveInputs({ ...saved });
             return draw();
         }

@@ -2691,3 +2691,19 @@ p.pf-rebal-warn { margin: 8px 0; font-size: 0.75rem; line-height: 1.5; word-brea
 .fm-legend i.fm-lg-mine { background: var(--primary); }
 .fm-legend i.fm-lg-their { background: var(--pf-2); }
 .fm-cmp .rp-msg .rp-back { margin-left: 4px; }
+/* 이 비율로 목표 만들기 (→ 내 포트폴리오 비중 맞추기) */
+.fm-tmode { margin: 8px 0 6px; }
+.fm-plan { margin-top: 8px; }
+.fm-plan li { font-size: 0.8125rem; }
+.fm-plan li > span:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fm-plan .fm-plan-head { font-size: 0.75rem; color: var(--text-3); }
+.fm-plan li.is-same { color: var(--text-3); }
+.fm-plan b { color: var(--primary); }
+.fm-plan b.is-zero { color: var(--up); }
+.fm-plan small { color: var(--text-3); }
+.fm-apply { margin-top: 12px; }
+/* 내 포트폴리오 비중 맞추기: 유명 포트폴리오 비율로 채우기 · 바꾼 뒤 되돌리기 줄 */
+.pf-rebal-famous { max-width: 100%; padding-right: 8px; }
+.pf-rebal-applied { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 10px 0; padding: 10px 12px; border-radius: 10px; background: var(--primary-weak); font-size: 0.8125rem; }
+.pf-rebal-applied > span { flex: 1 1 160px; }
+.pf-rebal-applied .mini-btn { margin: 0; }

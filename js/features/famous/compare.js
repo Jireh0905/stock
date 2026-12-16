@@ -90,3 +90,53 @@ export function compare(mine, d, sectorOfMine, labelOf = (s) => s) {
     }
     return { overlap: Math.min(overlap, 100), common, onlyMine, missing, sectors };
 }
+
+/** 목표 만들기 방식: [키, 버튼 글자] */
+export const TARGET_MODES = [['common', '같이 가진 종목끼리만'], ['trim', '그쪽에 없는 종목은 정리']];
+
+/**
+ * 0.1% 단위로 맞추고 합계를 정확히 100.0으로 (차이는 가장 큰 칸에서).
+ * 지금 비중이 아주 작아도 0이 되지 않게 0.1%는 남겨요 — 목표 0%는 비중 맞추기에서 "전량 매도"라서요.
+ */
+function tenths(weights, keepMin) {
+    const t = weights.map((w, i) => Math.max(Math.round(w * 10), keepMin[i] && w > 0 ? 1 : 0));
+    const diff = 1000 - t.reduce((n, x) => n + x, 0);
+    if (t.length) t[t.indexOf(Math.max(...t))] += diff;
+    return t.map(x => x / 10);
+}
+
+/**
+ * 유명 포트폴리오 비율로 내 비중 맞추기 목표 만들기 (가진 종목 안에서만, 새 종목 사기는 없어요)
+ *   common: 같이 가진 종목들의 지금 비중 합은 그대로 두고, 그 안의 비율만 그쪽처럼 나눠요. 나머지는 지금 비중 그대로.
+ *   trim  : 그쪽과 같은 시장의 내 종목 비중 합을 같이 가진 종목에만 그쪽 비율로 나누고, 그쪽에 없는 같은 시장 종목은 0% (전량 매도).
+ *   다른 시장 종목과 주식 외 자산은 두 방식 모두 지금 비중 그대로예요.
+ * @param {{ items: Array<{ key, name, kind, curPct }> }} base - portfolio/rebalance.js itemsOf 결과 (비중 맞추기 범위)
+ * @param {object} d - data/gurus/<id>.json
+ * @param {'common' | 'trim'} mode
+ * @returns {{ targets: Record<string, number>, rows: Array<{ key, name, cur, target, touched }>, common: number } | null}
+ *   같이 가진 종목이 없으면 null
+ */
+export function targetsFrom(base, d, mode) {
+    const w = theirWeights(d);
+    const items = base.items;
+    const inMarket = (it) => it.kind === d.market;
+    const isCommon = (it) => inMarket(it) && w[it.key] > 0;
+    const common = items.filter(isCommon);
+    if (!common.length) return null;
+    const pool = (mode === 'trim' ? items.filter(inMarket) : common).reduce((n, it) => n + it.curPct, 0);
+    const wSum = common.reduce((n, it) => n + w[it.key], 0);
+    const raw = items.map(it => {
+        if (isCommon(it)) return (pool * w[it.key]) / wSum;
+        if (mode === 'trim' && inMarket(it)) return 0;
+        return it.curPct;
+    });
+    // 지금 비중 그대로 두는 칸은 0으로 내려가지 않게 (같이 가진 종목도 0이 되면 안 돼요)
+    const keep = items.map(it => !(mode === 'trim' && inMarket(it) && !isCommon(it)));
+    const t = tenths(raw, keep);
+    const targets = Object.fromEntries(items.map((it, i) => [it.key, t[i]]));
+    const rows = items.map((it, i) => ({
+        key: it.key, name: it.name, cur: it.curPct, target: t[i],
+        touched: isCommon(it) || (mode === 'trim' && inMarket(it)),
+    })).sort((a, b) => (b.touched - a.touched) || (b.cur - a.cur));
+    return { targets, rows, common: common.length };
+}
