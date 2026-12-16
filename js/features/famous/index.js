@@ -7,11 +7,22 @@
  *
  * 주소: #/famous = 목록, #/famous/berkshire = 상세 (app.js가 '/' 뒤를 ctx.route로 넘겨줘요)
  * 종목 이름을 누르면 종목 정보로 넘겨요 (ctx.sendTo('stock')).
- * 상세의 [막대 | 원형] · [종목별 | 섹터별]은 입력값으로 기억해요 (ctx.saveInputs, 다른 곳을 열어도 같은 보기).
+ * 상세의 [막대 | 원형] · [종목별 | 섹터별] · 비교 범위는 입력값으로 기억해요 (ctx.saveInputs, 다른 곳을 열어도 같은 보기).
+ *
+ * 내 포트폴리오와 비교 (compare.js): 이 기기에 저장한 내 포트폴리오(core/portfolio-store.js)를 읽기만 해요.
+ *   평가는 portfolio/calc.js evaluate(마지막으로 받은 시세 + 기준 환율), 섹터는 portfolio/sector.js sectorOf
+ *   (직접 고른 섹터 우선, 나머지는 트레이딩뷰에서 받아요). 내 데이터는 밖으로 보내지 않아요 (트레이딩뷰에는 종목 이름만).
  */
 import { netFetch, isOnline, onNetworkChange } from '../../core/network.js';
 import { loadStockList } from '../../core/stock-search.js';
-import { listHtml, detailHtml, notFoundHtml } from './view.js';
+import { getHoldings, getQuotes } from '../../core/portfolio-store.js';
+import { getFx } from '../../core/session.js';
+import { scan } from '../../core/tradingview.js';
+import { evaluate } from '../portfolio/calc.js';
+import { sectorOf } from '../portfolio/sector.js';
+import { tickerOf } from '../portfolio/perf-data.js';
+import { listHtml, detailHtml, notFoundHtml, compareHtml, sectorName } from './view.js';
+import { myWeights, compare } from './compare.js';
 
 const BASE = 'data/gurus/';
 /** 받은 지 이만큼 안 됐으면 다시 받지 않아요 (자료는 일주일에 한 번 바뀌어요) */
@@ -21,6 +32,9 @@ const KEEP_MS = 10 * 60 * 1000;
 let index = null;
 const details = new Map();
 let listScroll = 0;
+/** 내 종목 트레이딩뷰 섹터 (트레이딩뷰 이름 → { sector, type }) · 받는 상태 */
+const mySectors = new Map();
+let mySectorState = 'ok';
 
 async function getJson(name) {
     const res = await netFetch(BASE + name, { cache: 'no-cache' });
@@ -55,6 +69,47 @@ async function stockOfKey(key) {
         : { kind, code, name: s.name, market: s.market };
 }
 
+/* ---------- 내 포트폴리오 ---------- */
+
+/** 내 보유 종목 원화 평가 (시세는 마지막으로 받은 값) → { rows, quoteTime } */
+function myPortfolio() {
+    const holdings = getHoldings();
+    if (!holdings.length) return { rows: [], quoteTime: 0 };
+    const quotes = getQuotes();
+    const { rows } = evaluate(holdings, quotes, getFx());
+    const quoteTime = Math.max(0, ...rows.map(r => r.q?.time ?? 0));
+    return { rows, quoteTime };
+}
+
+/** 내 종목 섹터 이름 (한글, 내 포트폴리오 [섹터별]과 같은 글자). 아직 모르면 null */
+function mySectorLabel(item) {
+    const h = item.h;
+    const manual = typeof h.sector === 'string' && h.sector !== '';
+    if (manual) return h.sector.startsWith('ETF') ? 'ETF' : h.sector;
+    const tv = mySectors.get(tickerOf(h));
+    if (tv === undefined) return mySectorState === 'error' ? '모름' : null;
+    const r = sectorOf(h, tv);
+    if (r.etf) return 'ETF';
+    return tv?.sector ? r.label : '모름';
+}
+
+/** 내 종목 중 섹터를 아직 안 받은 것을 받아요 (받은 것은 기억, 화면을 다시 그리게 onDone) */
+async function loadMySectors(rows, onDone) {
+    const need = [...new Set(rows.filter(r => !(typeof r.h.sector === 'string' && r.h.sector)).map(r => tickerOf(r.h)))]
+        .filter(t => !mySectors.has(t));
+    if (!need.length || mySectorState === 'loading') return;   // 받는 중이면 끝난 뒤 다시 그릴 때 이어서
+    mySectorState = 'loading';
+    try {
+        const got = await scan(need, ['sector', 'type'], 'global');
+        for (const t of need) mySectors.set(t, got.get(t) ?? { sector: null, type: null });
+        mySectorState = 'ok';
+    } catch (err) {
+        console.warn('[유명 포트폴리오] 내 종목 섹터:', err);
+        mySectorState = 'error';
+    }
+    onDone();
+}
+
 export default {
     id: 'famous',
     name: '유명 포트폴리오',
@@ -75,11 +130,30 @@ export default {
 /* ---------- 목록 ---------- */
 
 function mountList(view) {
-    let state = { status: index ? 'ok' : 'loading', items: index?.items };
+    let state = { status: index ? 'ok' : 'loading', items: index?.items, overlap: null };
     const draw = () => { view.innerHTML = listHtml(state); };
     draw();
     const restore = listScroll;
     listScroll = 0;
+
+    /** 곳마다 "나와 겹침" (같은 시장 기준). 내 종목이 없으면 안 해요 */
+    const loadOverlap = async (items) => {
+        const { rows } = myPortfolio();
+        if (!rows.length) return;
+        const overlap = {};
+        await Promise.all(items.map(async (it) => {
+            try {
+                const d = await loadDetail(it.id);
+                const mine = myWeights(rows, 'same', d.market);
+                if (mine.items.length) overlap[it.id] = compare(mine, d).overlap;
+            } catch (err) {
+                console.warn('[유명 포트폴리오] 겹침:', it.id, err);
+            }
+        }));
+        if (!view.isConnected || state.status !== 'ok') return;
+        state = { ...state, overlap };
+        draw();
+    };
 
     const load = async (force = false) => {
         if (!isOnline() && !index) {
@@ -87,7 +161,7 @@ function mountList(view) {
             return draw();
         }
         try {
-            state = { status: 'ok', items: await loadIndex(force) };
+            state = { status: 'ok', items: await loadIndex(force), overlap: state.overlap };
         } catch (err) {
             console.warn('[유명 포트폴리오] 목록:', err);
             state = index ? { status: 'ok', items: index.items } : { status: 'error' };
@@ -95,6 +169,7 @@ function mountList(view) {
         if (!view.isConnected) return;
         draw();
         if (restore) requestAnimationFrame(() => window.scrollTo(0, restore));
+        if (state.status === 'ok') loadOverlap(state.items);
     };
     load();
 
@@ -114,14 +189,23 @@ function mountList(view) {
 /* ---------- 상세 ---------- */
 
 function mountDetail(view, ctx, id) {
+    const saved = { ...(ctx.inputs ?? {}) };
     let all = false;
-    let chart = ctx.inputs?.chart === 'pie' ? 'pie' : 'bar';
-    let by = ctx.inputs?.by === 'sector' ? 'sector' : 'stock';
+    let chart = saved.chart === 'pie' ? 'pie' : 'bar';
+    let by = saved.by === 'sector' ? 'sector' : 'stock';
+    let scope = saved.scope === 'all' ? 'all' : 'same';
     let data = null;
     view.innerHTML = '<div class="rp-page"><section class="card"><p class="rp-msg">불러오는 중…</p></section></div>';
 
+    const compareCard = () => {
+        const { rows, quoteTime } = myPortfolio();
+        const mine = myWeights(rows, scope, data.market);
+        const res = mine.items.length ? compare(mine, data, mySectorLabel, sectorName) : null;
+        if (rows.length) loadMySectors(rows, () => { if (view.isConnected && data) draw(); });
+        return compareHtml(res, { d: data, scope, hasHoldings: rows.length > 0, myCount: mine.items.length, quoteTime, sectorState: mySectorState });
+    };
     const draw = () => {
-        view.innerHTML = detailHtml(data, { all, chart, by });
+        view.innerHTML = detailHtml(data, { all, chart, by, compare: compareCard() });
         document.title = `${data.name} · 유명 포트폴리오 · Jireh`;
     };
     const show = async () => {
@@ -145,11 +229,13 @@ function mountDetail(view, ctx, id) {
 
     view.addEventListener('click', async (e) => {
         if (e.target.closest('[data-fm-retry]')) return show();
-        const pick = e.target.closest('[data-fm-chart], [data-fm-by]');
+        const pick = e.target.closest('[data-fm-chart], [data-fm-by], [data-fm-scope]');
         if (pick && !pick.disabled) {
             if (pick.dataset.fmChart) chart = pick.dataset.fmChart;
             if (pick.dataset.fmBy) by = pick.dataset.fmBy;
-            ctx.saveInputs({ ...(ctx.inputs ?? {}), chart, by });
+            if (pick.dataset.fmScope) scope = pick.dataset.fmScope;
+            Object.assign(saved, { chart, by, scope });
+            ctx.saveInputs({ ...saved });
             return draw();
         }
         if (e.target.closest('[data-fm-more]')) {

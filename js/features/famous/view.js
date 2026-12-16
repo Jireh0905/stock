@@ -69,6 +69,7 @@ export function listHtml(s) {
                             </span>
                             <span class="rp-item-date">${escapeHtml(it.who)} · ${asOfLabel(it)} 기준 · ${it.count.toLocaleString('ko-KR')}종목</span>
                             <span class="rp-item-sum">${it.top.map(escapeHtml).join(' · ')}</span>
+                            ${s.overlap?.[it.id] != null ? `<span class="fm-item-overlap">나와 겹침 <b>${pctText(s.overlap[it.id])}</b></span>` : ''}
                         </a></li>`).join('')}
                 </ul>`;
         }).join('');
@@ -113,7 +114,7 @@ function barRow({ rank, name, sub, badge, p, pp, max, showPrev }) {
 /**
  * 상세
  * @param {object} d - data/gurus/<id>.json
- * @param {{ all: boolean, chart: 'bar'|'pie', by: 'stock'|'sector' }} o - 종목을 모두 펼쳤는지, 그래프 모양, 묶는 방법
+ * @param {{ all: boolean, chart: 'bar'|'pie', by: 'stock'|'sector', compare?: string }} o - 종목을 모두 펼쳤는지, 그래프 모양, 묶는 방법, 비교 카드 HTML
  */
 export function detailHtml(d, o) {
     const us = d.market === 'us';
@@ -201,6 +202,7 @@ export function detailHtml(d, o) {
                 ${body}
                 ${sectorNote}
             </section>
+            ${o.compare ?? ''}
             <p class="pf-foot-note fm-foot">
                 ${us
         ? '미국 SEC 13F 공시예요. 미국에 상장된 주식(롱)만 담겨 있고 현금·채권·공매도·미국 밖 주식은 빠져요. 비중은 그 13F 안에서의 비중이에요. 옵션은 뺐어요.'
@@ -208,6 +210,81 @@ export function detailHtml(d, o) {
                 <a href="${escapeHtml(d.source.url)}" target="_blank" rel="noopener">출처: ${escapeHtml(d.source.label)} ↗</a>
             </p>
         </div>`;
+}
+
+/**
+ * 내 포트폴리오와 비교 카드
+ * @param {object | null} res - compare 결과 (내 종목이 없으면 null)
+ * @param {{ d: object, scope: 'same'|'all', hasHoldings: boolean, myCount: number, quoteTime: number, sectorState: 'loading'|'ok'|'error' }} o
+ */
+export function compareHtml(res, o) {
+    const d = o.d;
+    const marketWord = d.market === 'us' ? '미국' : '국내';
+    const head = `
+        <div class="fm-cmp-head">
+            <h3 class="card-title">내 포트폴리오와 비교</h3>
+            ${o.hasHoldings ? `
+                <div class="segmented small fm-seg fm-cmp-scope" role="tablist" aria-label="내 종목 범위">
+                    <button type="button" role="tab" data-fm-scope="same" aria-selected="${o.scope === 'same'}">${marketWord} 주식만</button>
+                    <button type="button" role="tab" data-fm-scope="all" aria-selected="${o.scope === 'all'}">내 주식 전체</button>
+                </div>` : ''}
+        </div>`;
+    if (!o.hasHoldings) {
+        return `<section class="card fm-cmp">${head}
+            <p class="rp-msg">내 포트폴리오에 종목을 담으면 겹치는 종목과 비중을 비교해 볼 수 있어요. <a class="rp-back" href="#/portfolio">내 포트폴리오 →</a></p></section>`;
+    }
+    if (!res) {
+        return `<section class="card fm-cmp">${head}
+            <p class="rp-msg">내 포트폴리오에 ${marketWord} 주식이 없어요. [내 주식 전체]로 비교해 볼 수 있어요.</p></section>`;
+    }
+    const pairRow = (name, sub, my, their, max) => `
+        <li>
+            <span class="fm-name">${name}${sub ? `<small class="fm-sector">${escapeHtml(sub)}</small>` : ''}</span>
+            <span class="fm-val fm-cmp-val"><b>${my > 0 ? pctText(my) : '없음'}</b><small>${their > 0 ? pctText(their) : '없음'}</small></span>
+            <span class="pf-bar-track fm-track is-mine"><i style="width:${Math.max((my / max) * 100, my > 0 ? 1 : 0).toFixed(1)}%"></i></span>
+            <span class="pf-bar-track fm-track is-their"><i style="width:${Math.max((their / max) * 100, their > 0 ? 1 : 0).toFixed(1)}%"></i></span>
+        </li>`;
+    const legend = `<p class="chart-legend fm-legend"><span><i class="fm-lg-mine"></i>내 포트폴리오</span><span><i class="fm-lg-their"></i>${escapeHtml(d.name)}</span></p>`;
+    const max = Math.max(...res.common.map(x => Math.max(x.my, x.their)), 1);
+    const common = res.common.length
+        ? `<ol class="fm-bars is-pair">${res.common.map(x => pairRow(`<a href="#/stock" data-fm-stock="${escapeHtml(x.key)}">${escapeHtml(x.name)}</a>`, '', x.my, x.their, max)).join('')}</ol>`
+        : '<p class="rp-msg">같이 가진 종목이 없어요.</p>';
+    const onlyMine = res.onlyMine.length ? `
+        <details class="fm-sold">
+            <summary>나만 가진 종목 ${res.onlyMine.length}개 (내 비중 ${pctText(res.onlyMine.reduce((n, x) => n + x.my, 0))})</summary>
+            <ul class="rows rows-tight">${res.onlyMine.map(x => `<li><span>${escapeHtml(x.name)}</span><span>${pctText(x.my)}</span></li>`).join('')}</ul>
+        </details>` : '';
+    const missing = res.missing.length ? `
+        <details class="fm-sold">
+            <summary>${escapeHtml(d.name)} 상위인데 나에게 없는 종목 ${res.missing.length}개</summary>
+            <ul class="rows rows-tight">${res.missing.map(x => `<li><span>${x.key ? `<a href="#/stock" data-fm-stock="${escapeHtml(x.key)}">${escapeHtml(x.name)}</a>` : escapeHtml(x.name)}${x.s != null ? ` <small class="fm-sector">${escapeHtml(sectorName(x.s))}</small>` : ''}</span><span>${pctText(x.their)}</span></li>`).join('')}</ul>
+        </details>` : '';
+    let sectors;
+    if (res.sectors) {
+        const smax = Math.max(...res.sectors.map(x => Math.max(x.my, x.their)), 1);
+        sectors = `<ol class="fm-bars is-pair">${res.sectors.map(x => pairRow(escapeHtml(x.label), '', x.my, x.their, smax)).join('')}</ol>`;
+    } else {
+        sectors = `<p class="rp-msg">${o.sectorState === 'error' ? '내 종목 섹터를 받지 못했어요.' : '내 종목 섹터를 받는 중…'}</p>`;
+    }
+    const when = o.quoteTime ? new Date(o.quoteTime) : null;
+    const whenText = when ? `${when.getMonth() + 1}/${when.getDate()} ${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}` : '';
+    return `
+        <section class="card fm-cmp">
+            ${head}
+            <div class="fm-overlap">
+                <b>${pctText(res.overlap)}</b>
+                <span>겹치는 비중<small>종목마다 내 비중과 그쪽 비중 중 작은 값을 더했어요. 100%면 똑같은 포트폴리오예요.</small></span>
+            </div>
+            ${legend}
+            <h4 class="fm-cmp-sub">같이 가진 종목 ${res.common.length}개</h4>
+            ${common}
+            ${onlyMine}
+            ${missing}
+            <h4 class="fm-cmp-sub">섹터 비교</h4>
+            ${sectors}
+            <p class="pf-foot-note">내 비중은 ${o.scope === 'same' ? `내 ${marketWord} 주식 ${o.myCount}종목` : `내 주식 ${o.myCount}종목`}의 원화 평가액으로 냈어요${whenText ? ` (시세: ${whenText}, 내 포트폴리오를 마지막으로 연 때)` : ''}. 펀드·예금 같은 주식 외 자산은 빼요.
+                내 ETF는 안에 담긴 종목을 몰라서 ETF 한 종목으로 맞춰요. 계산은 이 기기 안에서만 해요.</p>
+        </section>`;
 }
 
 export function notFoundHtml() {

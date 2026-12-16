@@ -2669,3 +2669,25 @@ p.pf-rebal-warn { margin: 8px 0; font-size: 0.75rem; line-height: 1.5; word-brea
 .fm-legend i { display: inline-block; width: 16px; height: 6px; border-radius: 3px; background: var(--primary); }
 .fm-legend i.fm-lg-prev { height: 4px; background: var(--text-3); opacity: .55; }
 .fm-change-note { margin: 0 0 4px; }
+/* 내 포트폴리오와 비교 */
+.fm-item-overlap { font-size: 0.75rem; color: var(--text-3); }
+.fm-item-overlap b { color: var(--primary); }
+.fm-cmp-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.fm-cmp-head .card-title { margin: 0; }
+.fm-cmp-scope { width: 200px; }
+.fm-overlap { display: flex; align-items: center; gap: 12px; margin: 14px 0 10px; padding: 12px 14px; border-radius: 12px; background: var(--surface-2); }
+.fm-overlap b { font-size: 1.5rem; font-weight: 800; color: var(--primary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fm-overlap span { font-size: 0.8125rem; font-weight: 700; }
+.fm-overlap small { display: block; margin-top: 2px; font-size: 0.6875rem; font-weight: 500; color: var(--text-3); line-height: 1.45; }
+.fm-cmp-sub { margin: 16px 0 2px; font-size: 0.8125rem; font-weight: 700; color: var(--text-2); }
+.fm-bars.is-pair li { grid-template-columns: minmax(0, 1fr) auto; }
+.fm-bars.is-pair .fm-track { grid-column: 1 / 3; }
+.fm-bars.is-pair .fm-rank { display: none; }
+.fm-cmp-val b { font-weight: 700; }
+.fm-cmp-val small { color: var(--pf-2); font-weight: 700; }
+.fm-track.is-mine i { background: var(--primary); }
+.fm-track.is-their { height: 6px; }
+.fm-track.is-their i { background: var(--pf-2); }
+.fm-legend i.fm-lg-mine { background: var(--primary); }
+.fm-legend i.fm-lg-their { background: var(--pf-2); }
+.fm-cmp .rp-msg .rp-back { margin-left: 4px; }

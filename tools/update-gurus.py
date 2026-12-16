@@ -25,6 +25,7 @@
     pp = 지난 분기 비중 %, etc = 상위 밖 나머지 비중 %, sold = 지난 분기에 있다가 이번에 다 판 종목
     s = 트레이딩뷰 영문 섹터 ('ETF', 못 찾으면 '') — 화면이 portfolio/sector.js SECTOR_KO로 한글로 바꿔요
     sectors = [{ s, p, pp }] 전체 종목 평가액으로 낸 섹터 비중 (이번·지난 분기). 그래서 모든 종목의 티커를 찾아 둬요
+    w = { 'us:AAPL': 6.6412, ... } 티커를 찾은 모든 종목의 비중 % (내 포트폴리오와 비교, 상위 100개 밖 종목도)
   섹터는 트레이딩뷰 scanner(scanner.tradingview.com, 키 없음)에서 한 번에 받아요 (내 포트폴리오 도넛 [섹터별]과 같은 분류).
   내용이 그대로면 파일을 다시 쓰지 않아요 (날짜만 바뀐 커밋이 생기지 않게).
 """
@@ -360,6 +361,13 @@ def add_sectors(results, us_exch):
         sec = None
     for r in todo:
         now, prev = r.pop('_now'), r.pop('_prev')
+        # 모든 종목 비중 (내 포트폴리오와 비교용: 상위 100개 밖 작은 종목도 맞춰 보려고). 같은 키(클래스 주식 등)는 더해요
+        tot = sum(v for _, v in now) or 1
+        w = {}
+        for k, v in now:
+            if k:
+                w[k] = w.get(k, 0) + v / tot * 100
+        r['w'] = {k: round(p, 4) for k, p in sorted(w.items(), key=lambda kv: -kv[1]) if p >= 0.00005}
         if sec is None:
             old = load_json(os.path.join(OUT, f"{r['id']}.json"), {}) or {}
             olds = {h.get('k'): h.get('s') for h in old.get('holdings', [])}
