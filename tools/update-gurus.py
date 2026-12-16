@@ -23,6 +23,9 @@
     k = 'us:AAPL' · 'kr:005930' (내 포트폴리오 비중 맞추기의 목표 키와 같아요, 못 찾으면 null)
     n = 이름, p = 비중 %, v = 평가액(달러/원), c = 지난 분기보다 'new' 신규 | 'add' 늘림 | 'cut' 줄임 | 'same',
     pp = 지난 분기 비중 %, etc = 상위 밖 나머지 비중 %, sold = 지난 분기에 있다가 이번에 다 판 종목
+    s = 트레이딩뷰 영문 섹터 ('ETF', 못 찾으면 '') — 화면이 portfolio/sector.js SECTOR_KO로 한글로 바꿔요
+    sectors = [{ s, p, pp }] 전체 종목 평가액으로 낸 섹터 비중 (이번·지난 분기). 그래서 모든 종목의 티커를 찾아 둬요
+  섹터는 트레이딩뷰 scanner(scanner.tradingview.com, 키 없음)에서 한 번에 받아요 (내 포트폴리오 도넛 [섹터별]과 같은 분류).
   내용이 그대로면 파일을 다시 쓰지 않아요 (날짜만 바뀐 커밋이 생기지 않게).
 """
 import csv
@@ -205,7 +208,8 @@ def build_us(g, cache, us_names, by_name):
     order = sorted(now.items(), key=lambda kv: -kv[1]['value'])
     top = order[:TOP]
     sold = sorted(((c, x) for c, x in prev.items() if c not in now), key=lambda kv: -kv[1]['value'])[:15]
-    map_cusips([c for c, _ in top] + [c for c, _ in sold], cache)
+    # 섹터 비중을 전체 종목으로 내려고 이번·지난 분기 모든 종목의 티커를 찾아요 (처음 한 번은 오래 걸리고, 그 뒤로는 cusip.json에서)
+    map_cusips(list(dict.fromkeys([c for c, _ in order] + [c for c, _ in sorted(prev.items(), key=lambda kv: -kv[1]['value'])])), cache)
 
     def label(c, x):
         t, figi = cache.get(c, [None, None])
@@ -239,6 +243,9 @@ def build_us(g, cache, us_names, by_name):
         'source': {'label': 'SEC 13F', 'url': f'https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={cik}&type=13F-HR'},
         'cur': 'usd', 'total': round(total), 'count': len(order),
         'holdings': rows, 'etc': max(etc, 0), 'sold': sold_rows,
+        # 섹터 비중 계산용 (main에서 sectors로 바꾸고 지워요): [(종목 키, 평가액)]
+        '_now': [(label(c, x)[0], x['value']) for c, x in order],
+        '_prev': [(label(c, x)[0], x['value']) for c, x in prev.items()],
     }
 
 
@@ -295,10 +302,13 @@ def build_nps_kr(kr_codes):
         items.append({'n': n, 'v': v, 'p': float(r[i_pct].replace('%', '').replace(',', '') or 0)})
     items.sort(key=lambda x: -x['v'])
     total = sum(x['v'] for x in items)
-    holdings = []
-    for x in items[:TOP]:
+    holdings, keys = [], []
+    for i, x in enumerate(items):
         key = x['n'].replace(' ', '')
         code = kr_codes.get(key) or KR_ALIAS.get(key)
+        keys.append((f'kr:{code}' if code else None, x['v']))
+        if i >= TOP:
+            continue
         if not code:
             print(f"[주의] 국민연금 국내: '{x['n']}' 종목코드를 못 찾았어요 (KR_ALIAS에 더해요)")
         holdings.append({'k': f'kr:{code}' if code else None, 'n': x['n'], 'p': round(x['v'] / total * 100, 2),
@@ -311,7 +321,67 @@ def build_nps_kr(kr_codes):
         'source': {'label': '공공데이터포털 (연말 기준)', 'url': 'https://www.data.go.kr/data/3070507/fileData.do'},
         'cur': 'krw', 'total': round(total), 'count': len(items),
         'holdings': holdings, 'etc': round(100 - sum(h['p'] for h in holdings), 2) if len(items) > TOP else 0, 'sold': [],
+        '_now': keys, '_prev': [],   # 종목 목록에 없는 작은 종목(코드 못 찾음)은 섹터 "모름"
     }
+
+
+def tv_sectors(keys, us_exch):
+    """트레이딩뷰 섹터: 종목 키 → 영문 섹터 (ETF는 'ETF', 못 찾으면 '')
+    내 포트폴리오 도넛 [섹터별]과 같은 분류예요 (js/features/portfolio/sector.js SECTOR_KO가 한글로 바꿔요).
+    미국 종목은 거래소를 붙여야 해서 종목 목록(us-stocks.json)에 없으면 NASDAQ·NYSE·AMEX를 다 물어봐요."""
+    ask = {}
+    for k in keys:
+        kind, code = k.split(':', 1)
+        if kind == 'kr':
+            ask[f'KRX:{code}'] = k
+        else:
+            for ex in ([us_exch[code]] if code in us_exch else ['NASDAQ', 'NYSE', 'AMEX']):
+                ask[f'{ex}:{code}'] = k
+    out = {}
+    names = list(ask)
+    for i in range(0, len(names), 400):
+        body = json.dumps({'symbols': {'tickers': names[i:i + 400]}, 'columns': ['sector', 'type']}).encode()
+        res = json.loads(get('https://scanner.tradingview.com/global/scan', data=body, headers={'Content-Type': 'text/plain'}))
+        for row in res.get('data', []):
+            sector, typ = (row.get('d') or [None, None])[:2]
+            out[ask[row['s']]] = 'ETF' if typ == 'fund' else (sector or '')
+        time.sleep(1)
+    return out
+
+
+def add_sectors(results, us_exch):
+    """종목마다 섹터(s)를 붙이고, 곳마다 섹터 비중 sectors = [{ s, p, pp }] (전체 종목 평가액 기준, 큰 순서)"""
+    todo = [r for r in results if '_now' in r]
+    keys = sorted({k for r in todo for k, _ in r['_now'] + r['_prev'] if k})
+    try:
+        sec = tv_sectors(keys, us_exch)
+    except Exception as e:   # 섹터를 못 받아도 종목·비중은 그대로 만들어요 (지난 파일의 섹터를 써요)
+        print(f'[주의] 트레이딩뷰 섹터 받기 실패: {e} (지난 섹터를 써요)')
+        sec = None
+    for r in todo:
+        now, prev = r.pop('_now'), r.pop('_prev')
+        if sec is None:
+            old = load_json(os.path.join(OUT, f"{r['id']}.json"), {}) or {}
+            olds = {h.get('k'): h.get('s') for h in old.get('holdings', [])}
+            for h in r['holdings']:
+                h['s'] = olds.get(h['k'], '')
+            r['sectors'] = old.get('sectors', [])
+            continue
+        for h in r['holdings']:
+            h['s'] = sec.get(h['k'], '') if h['k'] else ''
+        for h in r['sold']:
+            h['s'] = sec.get(h['k'], '') if h['k'] else ''
+
+        def weights(rows):
+            tot = sum(v for _, v in rows) or 1
+            w = {}
+            for k, v in rows:
+                s = sec.get(k, '') if k else ''
+                w[s] = w.get(s, 0) + v / tot * 100
+            return w
+        a, b = weights(now), (weights(prev) if prev else {})
+        r['sectors'] = sorted(({'s': s, 'p': round(a.get(s, 0), 2), 'pp': round(b[s], 2) if s in b else (0 if prev else None)}
+                               for s in set(a) | set(b)), key=lambda x: (-x['p'], -(x['pp'] or 0)))
 
 
 def write_if_changed(path, data):
@@ -347,7 +417,8 @@ def main():
             r = old
         if r:
             results.append(r)
-    write_if_changed(CUSIP_FILE, dict(sorted(cache.items())))
+        write_if_changed(CUSIP_FILE, dict(sorted(cache.items())))   # 곳마다 저장 (OpenFIGI가 중간에 끊겨도 찾은 만큼은 남게)
+    add_sectors(results, {x[0]: x[3] for x in us})
     changed = 0
     for r in results:
         changed += write_if_changed(os.path.join(OUT, f"{r['id']}.json"), r)

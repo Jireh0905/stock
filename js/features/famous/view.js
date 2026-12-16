@@ -2,6 +2,8 @@
  * famous/view.js — 유명 포트폴리오 화면 HTML (목록 · 상세). 계산은 하지 않고 글자만 만들어요.
  */
 import { escapeHtml } from '../../core/stock-search.js';
+import { donutHtml } from '../portfolio/charts.js';
+import { SECTOR_KO } from '../portfolio/sector.js';
 
 /** 종류: [키, 글자] (목록에서 이 순서로 묶어요) */
 export const KINDS = [['pension', '연기금'], ['fund', '기관'], ['investor', '유명 투자자']];
@@ -78,17 +80,106 @@ export function listHtml(s) {
         </div>`;
 }
 
+/** 섹터 글자: 트레이딩뷰 영문 섹터 → 한글 (내 포트폴리오 도넛 [섹터별]과 같은 이름) */
+export const sectorName = (s) => (s === 'ETF' ? 'ETF' : s ? (SECTOR_KO[s] ?? s) : '모름');
+
+/** 원형 그래프 조각 수 (색이 6개라 그 뒤는 "나머지" 한 조각으로) */
+const PIE = 6;
+
+/** 금액 짧게: 원형 그래프 범례 */
+function moneyShort(cur, v) {
+    if (cur === 'usd') {
+        if (v >= 1e12) return `$${(v / 1e12).toFixed(2)}조`;
+        if (v >= 1e8) return `$${Math.round(v / 1e8).toLocaleString('ko-KR')}억`;
+        return `$${Math.round(v / 1e4).toLocaleString('ko-KR')}만`;
+    }
+    if (v >= 1e12) return `${(v / 1e12).toFixed(1)}조 원`;
+    return `${Math.round(v / 1e8).toLocaleString('ko-KR')}억 원`;
+}
+
+/** 막대 한 줄 (이번 비중 막대 + 그 밑에 지난 비중 회색 막대) */
+function barRow({ rank, name, sub, badge, p, pp, max, showPrev }) {
+    const w = (v) => `${Math.max((v / max) * 100, v > 0 ? 1 : 0).toFixed(1)}%`;
+    return `
+        <li>
+            <span class="fm-rank">${rank ?? ''}</span>
+            <span class="fm-name">${name}${badge}${sub ? `<small class="fm-sector">${escapeHtml(sub)}</small>` : ''}</span>
+            <span class="fm-val">${pctText(p)}${showPrev ? `<small>${pp == null ? '전 없음' : `전 ${pctText(pp)}`}</small>` : ''}</span>
+            <span class="pf-bar-track fm-track"><i style="width:${w(p)}"></i></span>
+            ${showPrev ? `<span class="pf-bar-track fm-track is-prev"><i style="width:${w(pp ?? 0)}"></i></span>` : ''}
+        </li>`;
+}
+
 /**
  * 상세
  * @param {object} d - data/gurus/<id>.json
- * @param {{ all: boolean }} o - 종목을 모두 펼쳤는지
+ * @param {{ all: boolean, chart: 'bar'|'pie', by: 'stock'|'sector' }} o - 종목을 모두 펼쳤는지, 그래프 모양, 묶는 방법
  */
 export function detailHtml(d, o) {
-    const list = o.all ? d.holdings : d.holdings.slice(0, FIRST);
-    const max = Math.max(...d.holdings.map(h => h.p), 1);
-    const rest = d.holdings.length - list.length;
     const us = d.market === 'us';
-    const changed = us && d.prevAsOf;
+    const changed = !!(us && d.prevAsOf);
+    const sectors = d.sectors?.length ? d.sectors : null;
+    const by = o.by === 'sector' && sectors ? 'sector' : 'stock';
+    const nowLabel = asOfLabel(d), prevLabel = changed ? asOfLabel({ ...d, asOf: d.prevAsOf }) : '';
+    const seg = (key, cur, items, label) => `
+        <div class="segmented small fm-seg" role="tablist" aria-label="${label}">
+            ${items.map(([k, t, off]) => `<button type="button" role="tab" data-fm-${key}="${k}" aria-selected="${k === cur}"${off ? ' disabled' : ''}>${t}</button>`).join('')}
+        </div>`;
+    const controls = `
+        <div class="fm-ctrl">
+            ${seg('chart', o.chart, [['bar', '막대'], ['pie', '원형']], '그래프 모양')}
+            ${seg('by', by, [['stock', '종목별'], ['sector', '섹터별', !sectors]], '묶는 방법')}
+        </div>`;
+
+    let body;
+    if (o.chart === 'pie') {
+        const parts = by === 'sector'
+            ? sectors.map(s => ({ label: sectorName(s.s), value: (s.p / 100) * d.total }))
+            : d.holdings.map(h => ({ label: h.n, value: h.v }));
+        const head = parts.slice(0, PIE);
+        const restV = d.total - head.reduce((n, p) => n + p.value, 0);
+        if (restV > d.total * 0.0005) {
+            head.push({ label: by === 'sector' ? `나머지 ${sectors.length - PIE}개 섹터` : `나머지 ${(d.count - PIE).toLocaleString('ko-KR')}종목`, value: restV, other: true });
+        }
+        body = donutHtml(head, {
+            center: by === 'sector' ? `${sectors.length}개` : `${d.count.toLocaleString('ko-KR')}개`,
+            sub: by === 'sector' ? '섹터' : '종목',
+            fmt: (v) => moneyShort(d.cur, v),
+        });
+    } else if (by === 'sector') {
+        const max = Math.max(...sectors.map(s => Math.max(s.p, s.pp ?? 0)), 1);
+        body = `<ol class="fm-bars is-sector">${sectors.map(s => barRow({
+            name: escapeHtml(sectorName(s.s)), badge: '', p: s.p, pp: s.pp, max, showPrev: changed,
+        })).join('')}</ol>`;
+    } else {
+        const list = o.all ? d.holdings : d.holdings.slice(0, FIRST);
+        const max = Math.max(...d.holdings.map(h => Math.max(h.p, h.pp ?? 0)), 1);
+        const rest = d.holdings.length - list.length;
+        body = `
+            <ol class="fm-bars">
+                ${list.map((h, i) => barRow({
+                    rank: i + 1,
+                    name: h.k ? `<a href="#/stock" data-fm-stock="${escapeHtml(h.k)}">${escapeHtml(h.n)}</a>` : escapeHtml(h.n),
+                    sub: h.s != null ? sectorName(h.s) : '',
+                    badge: CHANGE[h.c] ? `<span class="fm-ch ${CHANGE[h.c][1]}">${CHANGE[h.c][0]}</span>` : '',
+                    p: h.p, pp: h.pp, max, showPrev: changed,
+                })).join('')}
+            </ol>
+            ${rest > 0 ? `<button type="button" class="mini-btn fm-more" data-fm-more>${rest}개 더 보기</button>` : ''}
+            ${d.etc > 0 ? `<p class="pf-foot-note">상위 ${d.holdings.length}개 밖 ${(d.count - d.holdings.length).toLocaleString('ko-KR')}종목: 모두 합해 ${pctText(d.etc)}</p>` : ''}
+            ${d.sold?.length ? `
+                <details class="fm-sold">
+                    <summary>지난 분기에 있다가 다 판 종목 ${d.sold.length}개</summary>
+                    <ul class="rows rows-tight">${d.sold.map(s => `<li><span>${escapeHtml(s.n)}${s.s != null ? ` <small class="fm-sector">${escapeHtml(sectorName(s.s))}</small>` : ''}</span><span>전 ${pctText(s.pp)}</span></li>`).join('')}</ul>
+                </details>` : ''}`;
+    }
+    const legend = o.chart === 'bar' && changed
+        ? `<p class="chart-legend fm-legend"><span><i class="fm-lg-now"></i>${nowLabel}</span><span><i class="fm-lg-prev"></i>${prevLabel}</span></p>`
+        : '';
+    const changeNote = o.chart === 'bar' && by === 'stock' && changed
+        ? '<p class="rp-desc fm-change-note">주식 수 변화: <span class="fm-ch is-new">신규</span> <span class="fm-ch is-add">늘림</span> <span class="fm-ch is-cut">줄임</span></p>' : '';
+    const sectorNote = by === 'sector'
+        ? `<p class="pf-foot-note">섹터는 트레이딩뷰 분류예요 (내 포트폴리오 [섹터별]과 같아요). 전체 ${d.count.toLocaleString('ko-KR')}종목의 평가액으로 나눴어요. "모름"은 섹터를 찾지 못한 종목이에요.</p>` : '';
     return `
         <div class="rp-page fm-detail">
             <div class="rp-bar"><a class="rp-back" href="#/famous">← 목록</a></div>
@@ -96,32 +187,19 @@ export function detailHtml(d, o) {
                 <h2 class="card-title fm-title">${escapeHtml(d.name)}</h2>
                 <p class="rp-desc fm-who">${escapeHtml(d.who)}</p>
                 <ul class="rows rows-tight fm-sum">
-                    <li><span>기준일</span><span>${asOfLabel(d)} (${d.asOf})${d.filed ? ` · ${shortDate(d.filed)} 공시` : ''}</span></li>
+                    <li><span>기준일</span><span>${nowLabel} (${d.asOf})${d.filed ? ` · ${shortDate(d.filed)} 공시` : ''}</span></li>
                     <li><span>${us ? '미국 상장 주식 평가액' : '국내 주식 평가액'}</span><span>${totalText(d)}</span></li>
                     <li><span>종목 수</span><span>${d.count.toLocaleString('ko-KR')}개${d.count > d.holdings.length ? ` (상위 ${d.holdings.length}개만 보여요)` : ''}</span></li>
                 </ul>
                 ${d.stale ? '<p class="pf-foot-note is-warn">기준일이 오래됐어요. 그 뒤로 새 공시를 내지 않았어요 (운용을 바꾸거나 공시 대상에서 빠졌을 수 있어요).</p>' : ''}
             </section>
             <section class="card">
-                <h3 class="card-title">보유 종목 비중</h3>
-                ${changed ? `<p class="rp-desc">${asOfLabel({ ...d, asOf: d.prevAsOf })}과 비교한 주식 수 변화: <span class="fm-ch is-new">신규</span> <span class="fm-ch is-add">늘림</span> <span class="fm-ch is-cut">줄임</span></p>` : ''}
-                <ol class="fm-bars">
-                    ${list.map((h, i) => `
-                        <li>
-                            <span class="fm-rank">${i + 1}</span>
-                            <span class="fm-name">${h.k ? `<a href="#/stock" data-fm-stock="${escapeHtml(h.k)}">${escapeHtml(h.n)}</a>` : escapeHtml(h.n)}
-                                ${CHANGE[h.c] ? `<span class="fm-ch ${CHANGE[h.c][1]}">${CHANGE[h.c][0]}</span>` : ''}</span>
-                            <span class="fm-val">${pctText(h.p)}${h.pp != null && changed ? `<small>전 ${pctText(h.pp)}</small>` : ''}</span>
-                            <span class="pf-bar-track fm-track"><i style="width:${Math.max((h.p / max) * 100, 1).toFixed(1)}%"></i></span>
-                        </li>`).join('')}
-                </ol>
-                ${rest > 0 ? `<button type="button" class="mini-btn fm-more" data-fm-more>${rest}개 더 보기</button>` : ''}
-                ${d.etc > 0 ? `<p class="pf-foot-note">상위 ${d.holdings.length}개 밖 ${(d.count - d.holdings.length).toLocaleString('ko-KR')}종목: 모두 합해 ${pctText(d.etc)}</p>` : ''}
-                ${d.sold?.length ? `
-                    <details class="fm-sold">
-                        <summary>지난 분기에 있다가 다 판 종목 ${d.sold.length}개</summary>
-                        <ul class="rows rows-tight">${d.sold.map(s => `<li><span>${escapeHtml(s.n)}</span><span>전 ${pctText(s.pp)}</span></li>`).join('')}</ul>
-                    </details>` : ''}
+                <h3 class="card-title">${by === 'sector' ? '섹터 비중' : '보유 종목 비중'}</h3>
+                ${controls}
+                ${legend}
+                ${changeNote}
+                ${body}
+                ${sectorNote}
             </section>
             <p class="pf-foot-note fm-foot">
                 ${us

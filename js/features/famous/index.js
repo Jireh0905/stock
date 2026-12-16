@@ -7,6 +7,7 @@
  *
  * 주소: #/famous = 목록, #/famous/berkshire = 상세 (app.js가 '/' 뒤를 ctx.route로 넘겨줘요)
  * 종목 이름을 누르면 종목 정보로 넘겨요 (ctx.sendTo('stock')).
+ * 상세의 [막대 | 원형] · [종목별 | 섹터별]은 입력값으로 기억해요 (ctx.saveInputs, 다른 곳을 열어도 같은 보기).
  */
 import { netFetch, isOnline, onNetworkChange } from '../../core/network.js';
 import { loadStockList } from '../../core/stock-search.js';
@@ -114,11 +115,13 @@ function mountList(view) {
 
 function mountDetail(view, ctx, id) {
     let all = false;
+    let chart = ctx.inputs?.chart === 'pie' ? 'pie' : 'bar';
+    let by = ctx.inputs?.by === 'sector' ? 'sector' : 'stock';
     let data = null;
     view.innerHTML = '<div class="rp-page"><section class="card"><p class="rp-msg">불러오는 중…</p></section></div>';
 
     const draw = () => {
-        view.innerHTML = detailHtml(data, { all });
+        view.innerHTML = detailHtml(data, { all, chart, by });
         document.title = `${data.name} · 유명 포트폴리오 · Jireh`;
     };
     const show = async () => {
@@ -142,6 +145,13 @@ function mountDetail(view, ctx, id) {
 
     view.addEventListener('click', async (e) => {
         if (e.target.closest('[data-fm-retry]')) return show();
+        const pick = e.target.closest('[data-fm-chart], [data-fm-by]');
+        if (pick && !pick.disabled) {
+            if (pick.dataset.fmChart) chart = pick.dataset.fmChart;
+            if (pick.dataset.fmBy) by = pick.dataset.fmBy;
+            ctx.saveInputs({ ...(ctx.inputs ?? {}), chart, by });
+            return draw();
+        }
         if (e.target.closest('[data-fm-more]')) {
             all = true;
             return draw();
