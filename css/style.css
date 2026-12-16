@@ -2615,3 +2615,41 @@ p.pf-rebal-warn { margin: 8px 0; font-size: 0.75rem; line-height: 1.5; word-brea
 .pf-af-preview .pf-af-total { font-weight: 700; font-size: 0.9375rem; color: var(--primary); }
 .pf-asset-link { display: block; margin-top: 12px; text-align: left; }
 .pf-asset-paste { display: block; margin: 2px 0 4px; text-align: left; }
+
+/* ---------- 유명 포트폴리오 (features/famous) — 목록·상세 틀은 시황 분석(.rp-*)을 같이 써요 ---------- */
+.c13 { background: #fff9db; color: #e67700; }
+@media (prefers-color-scheme: dark) { .c13 { background: #33290f; color: #ffd43b; } }
+.fm-item-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.rp-badge.is-stale { background: var(--up-weak); color: var(--up); }
+.fm-foot { margin: 10px 4px 0; }
+.fm-foot a { color: var(--primary); text-decoration: none; white-space: nowrap; }
+.fm-title { margin-bottom: 2px; }
+.fm-who { margin-top: 0; }
+.fm-sum li { font-size: 0.8125rem; }
+.fm-bars { margin: 8px 0 0; padding: 0; list-style: none; }
+.fm-bars li {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr) auto;
+    column-gap: 6px;
+    row-gap: 4px;
+    align-items: center;
+    padding: 7px 0;
+    border-bottom: 1px dashed var(--border);
+    font-size: 0.8125rem;
+}
+.fm-bars li:last-child { border-bottom: 0; }
+.fm-rank { color: var(--text-3); font-size: 0.75rem; font-variant-numeric: tabular-nums; text-align: right; }
+.fm-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fm-name a { color: inherit; text-decoration: none; }
+.fm-name a:hover { color: var(--primary); }
+.fm-val { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fm-val small { display: block; font-size: 0.6875rem; font-weight: 500; color: var(--text-3); }
+.fm-track { grid-column: 2 / 4; height: 6px; }
+.fm-track i { background: var(--primary); }
+.fm-ch { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 5px; font-size: 0.6875rem; font-weight: 700; vertical-align: 1px; }
+.fm-ch.is-new { background: var(--surface-2); color: var(--primary); }
+.fm-ch.is-add { background: var(--up-weak); color: var(--up); }
+.fm-ch.is-cut { background: var(--down-weak, var(--surface-2)); color: var(--down); }
+.fm-more { display: block; margin: 10px auto 0; }
+.fm-sold { margin-top: 12px; font-size: 0.8125rem; }
+.fm-sold summary { cursor: pointer; color: var(--text-2); font-weight: 600; }

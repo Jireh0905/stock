@@ -35,6 +35,7 @@ import fx from './features/fx/index.js';
 import report from './features/report/index.js';
 import stock from './features/stock/index.js';
 import portfolio from './features/portfolio/index.js';
+import famous from './features/famous/index.js';
 
 export const FEATURES = [
     profit,
@@ -47,6 +48,7 @@ export const FEATURES = [
     fx,     // 시장 지표: 계산기가 아니라 '정보' 묶음 (records: false → 기록 버튼 없음)
     report, // 시황 분석: 거래일마다 올리는 시황 자료 게시판 (reports/ 폴더)
     stock,  // 종목 정보: 국내 종목 검색 → 시세·가치·차트 → 계산기로
-    portfolio,  // 포트폴리오: 국내·미국 보유 종목 (이 기기에 저장, core/portfolio-store.js)
+    portfolio,  // 내 포트폴리오: 국내·미국 보유 종목 (이 기기에 저장, core/portfolio-store.js)
+    famous,     // 유명 포트폴리오: 국민연금·유명 투자자가 공시한 보유 종목 (data/gurus/, 매주 Actions가 갱신)
     // 아직 만들지 않은 기능은 mount 없이 soon: true로 넣으면 메뉴에 "준비 중"으로 보여요
 ];

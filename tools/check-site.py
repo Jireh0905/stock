@@ -13,6 +13,7 @@ MFC로 치면 빌드가 실패하면 설치 파일을 만들지 않는 것과 �
   5. 이름 있는 import(import { a, b } from './x.js', import x from './x.js')의 이름을 그 파일이 실제로 export하는지
      (export function/const/let/class, export { ... }, export default 를 글자로 찾아요. export * 가 있는 파일은 건너뛰어요)
   6. 시황 분석 자료(reports/)로 목록을 만들 수 있는지 (tools/build-reports.py). 이름이 규칙에 안 맞는 파일은 [주의]만 하고 통과해요
+  7. 유명 포트폴리오(data/gurus/): 목록(index.json)의 곳마다 상세 파일이 있고 모양(holdings 등)이 맞는지
 JS 문법 검사는 GitHub 서버의 Node로 따로 해요 (이 PC에는 Node가 없어서 여기서는 안 해요).
 파이썬 기본 기능만 써요 (설치할 것 없음).
 """
@@ -199,6 +200,30 @@ def check_reports():
     return len(data['items'])
 
 
+def check_gurus():
+    """유명 포트폴리오: 목록의 곳마다 상세 파일이 읽히고 종목 모양이 맞는지 (tools/update-gurus.py가 만들어요)"""
+    folder = os.path.join(ROOT, 'data', 'gurus')
+    try:
+        items = json.loads(read(os.path.join(folder, 'index.json')))['items']
+    except Exception as e:
+        errors.append(f'data/gurus/index.json: 읽을 수 없어요 ({e})')
+        return 0
+    for it in items:
+        name = f"data/gurus/{it.get('id')}.json"
+        try:
+            d = json.loads(read(os.path.join(ROOT, name)))
+        except Exception as e:
+            errors.append(f'{name}: 읽을 수 없어요 ({e})')
+            continue
+        hs = d.get('holdings')
+        if not isinstance(hs, list) or not hs or not all(isinstance(h.get('n'), str) and isinstance(h.get('p'), (int, float)) for h in hs):
+            errors.append(f'{name}: 종목(holdings) 모양이 맞지 않아요')
+        for k in ('name', 'asOf', 'market', 'cur', 'total', 'count', 'source'):
+            if k not in d:
+                errors.append(f'{name}: {k}가 없어요')
+    return len(items)
+
+
 def main():
     # 윈도우 터미널에서도 한글이 깨지지 않게 (GitHub 서버는 원래 UTF-8)
     if hasattr(sys.stdout, 'reconfigure'):
@@ -207,12 +232,13 @@ def main():
     check_index()
     n = check_js()
     r = check_reports()
+    g = check_gurus()
     if errors:
         print(f'검사 실패: {len(errors)}개')
         for e in errors:
             print('  - ' + e)
         sys.exit(1)
-    print(f'검사 통과: data JSON 2개, index.html, js {n}개, 시황 분석 글 {r}개')
+    print(f'검사 통과: data JSON 2개, index.html, js {n}개, 시황 분석 글 {r}개, 유명 포트폴리오 {g}곳')
 
 
 if __name__ == '__main__':

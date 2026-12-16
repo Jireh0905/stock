@@ -24,6 +24,7 @@ const PATHS = {
     portfolio: '<path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/>',
     // 시황 분석: 접힌 귀퉁이 문서 안의 오르내리는 선
     report: '<path d="M7 3h8l4 4v14H7z"/><path d="M15 3v4h4"/><path d="M10 17l2-3 2 2 3-4"/>',
+    famous: '<path d="M12 3l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.4l-5.2 2.8 1-5.9L3.5 9.2l5.9-.8z"/>',
     menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
 };
 

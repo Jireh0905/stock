@@ -22,7 +22,7 @@ export function portfolioLinkHtml(stock, price) {
         return `
             <section class="card st-pf">
                 <button type="button" class="link-btn st-pf-btn" data-portfolio>
-                    <span>포트폴리오에 담기 <span aria-hidden="true">→</span></span>
+                    <span>내 포트폴리오에 담기 <span aria-hidden="true">→</span></span>
                     <small>평단가·수량을 넣으면 국내·미국 종목과 함께 평가해요 (지금 ${fmt(price)})</small>
                 </button>
             </section>`;
@@ -33,10 +33,10 @@ export function portfolioLinkHtml(stock, price) {
     const sign = pl > 0 ? '+' : pl < 0 ? '−' : '';
     return `
         <section class="card st-pf">
-            <p class="st-pf-held">포트폴리오에 <b>${qtyText(h.qty)}주</b> · 평단 ${fmt(h.avg)}
+            <p class="st-pf-held">내 포트폴리오에 <b>${qtyText(h.qty)}주</b> · 평단 ${fmt(h.avg)}
                 <span class="tone-${tone}">${sign}${us ? `$${dollars(Math.abs(pl))}` : `${won(Math.abs(pl))}원`} (${sign}${Math.abs(rate).toFixed(2)}%)</span></p>
             <button type="button" class="link-btn st-pf-btn" data-portfolio>
-                <span>포트폴리오에서 보기 <span aria-hidden="true">→</span></span>
+                <span>내 포트폴리오에서 보기 <span aria-hidden="true">→</span></span>
                 <small>추가 매수·매도 기록·평단 고치기</small>
             </button>
         </section>`;

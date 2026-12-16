@@ -112,8 +112,8 @@ function readForm(v, us) {
 
 export default {
     id: 'portfolio',
-    name: '포트폴리오',
-    shortName: '포트폴리오',
+    name: '내 포트폴리오',
+    shortName: '내 포트폴리오',
     desc: '국내·미국 보유 종목 · 평가손익·비중 그래프',
     group: '정보',
     icon: 'portfolio',
