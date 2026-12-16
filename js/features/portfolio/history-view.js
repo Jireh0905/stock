@@ -3,6 +3,8 @@
  *
  * 차트의 가로는 날짜 간격대로 그려요 (앱을 안 연 날은 점 없이 앞뒤를 이어요).
  * 평가금액 차트에는 매입금액을 점선으로 같이 그려서, 추가 매수로 늘어난 돈을 수익으로 착각하지 않게 해요.
+ * 세로 범위는 고른 기간의 평가금액만으로 정해요 (매입금액이 멀면 짧은 기간 선이 납작해져서, 12-16).
+ * 범위를 벗어난 점선은 차트 안쪽만 그리고, 기간 내내 벗어나면 범례에 "차트 위/아래"로 알려요.
  * 거래 내역으로 채운 기록(est) 중 기준점을 이은 추정은 옅은 잔 점선, 실제 종가로 채운 날은 실선(점은 속이 빈 점)으로 그려요.
  */
 import { won } from '../../core/format.js';
@@ -18,14 +20,14 @@ const tone = (n) => (n > 0.004 ? 'up' : n < -0.004 ? 'down' : 'flat');
 const md = (d) => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
 const shortSigned = (n) => `${Math.round(n) > 0 ? '+' : Math.round(n) < 0 ? minus : ''}${shortKrw(Math.abs(n))}`;
 
-/** 선 차트 SVG */
+/** 선 차트 SVG → { svg, costOut: 'up' | 'down' | '' (매입금액 점선이 기간 내내 차트 위/아래) } */
 function chartSvg(pts, mode) {
     const W = 320, H = 160, L = 6, R = 6, T = 18, B = 20;
     const t = (d) => Date.parse(`${d}T00:00:00`);
     const t0 = t(pts[0].d), t1 = t(pts.at(-1).d);
     const x = (d) => L + (W - L - R) * (t1 === t0 ? 0.5 : (t(d) - t0) / (t1 - t0));
-    const all = pts.flatMap(p => (p.y2 != null ? [p.y, p.y2] : [p.y]));
-    let max = Math.max(...all), min = Math.min(...all);
+    const ys = pts.map(p => p.y);
+    let max = Math.max(...ys), min = Math.min(...ys);
     if (mode !== 'value') { max = Math.max(max, 0); min = Math.min(min, 0); }
     const pad = (max - min) * 0.06 || Math.abs(max) * 0.02 || 1;
     max += pad; min -= pad;
@@ -44,7 +46,8 @@ function chartSvg(pts, mode) {
     const up = mode === 'value' ? pts.at(-1).y >= pts[0].y : pts.at(-1).y >= 0;
     const fmt = mode === 'rate' ? pct : shortSigned;
     const valueFmt = mode === 'value' ? shortKrw : fmt;
-    const ys = pts.map(p => p.y);
+    const costs = mode === 'value' ? pts.map(p => p.y2).filter(v => v != null) : [];
+    const costOut = !costs.length ? '' : Math.min(...costs) > max ? 'up' : Math.max(...costs) < min ? 'down' : '';
     const hi = ys.indexOf(Math.max(...ys)), lo = ys.indexOf(Math.min(...ys));
     const label = (i, above) => {
         const px = x(pts[i].d), py = y(pts[i].y);
@@ -59,16 +62,18 @@ function chartSvg(pts, mode) {
     const ticks = pts.length === 1 ? [[pts[0], 'middle']] : [[pts[0], 'start'], ...(pts.length > 2 ? [[mid, 'middle']] : []), [pts.at(-1), 'end']];
     const zero = mode !== 'value' && min < 0 && max > 0
         ? `<line class="grid-line is-zero" x1="${L}" x2="${W - R}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}"/>` : '';
-    return `
+    const svg = `
         <svg class="chart mk-line pf-hist ${up ? 'is-up' : 'is-down'}" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="aspect-ratio: ${W} / ${H}" role="img" aria-label="자산 추이 선 차트">
+            <defs><clipPath id="pf-hist-clip"><rect x="0" y="${T}" width="${W}" height="${H - T - B}"/></clipPath></defs>
             ${zero}
             ${pts.length > 1 ? `<path class="mk-area" d="${area}"/>` : ''}
-            ${mode === 'value' ? `<path class="pf-cost-line" d="${path('y2')}"/>` : ''}
+            ${costs.length && !costOut ? `<path class="pf-cost-line" clip-path="url(#pf-hist-clip)" d="${path('y2')}"/>` : ''}
             ${segs.map(sg => `<path class="mk-path${sg.est ? ' pf-est-path' : ''}" d="${sg.d}"/>`).join('')}
             ${dots}
             ${label(hi, true)}${hi !== lo ? label(lo, false) : ''}
             ${ticks.map(([p, anchor]) => `<text class="axis-label" x="${x(p.d).toFixed(1)}" y="${H - 5}" text-anchor="${anchor}">${tick(p.d)}</text>`).join('')}
         </svg>`;
+    return { svg, costOut };
 }
 
 /**
@@ -82,12 +87,14 @@ export function historyHtml(rows, st) {
     const ranges = RANGES.map(([k, label]) => `<button type="button" data-hist-range="${k}" aria-pressed="${k === st.range}">${label}</button>`).join('');
     const s = statsOf(rows);
     let body;
+    const costHint = (c, out) => `매입금액 (넣은 돈)${out ? ` ${shortKrw(c)} · 차트 ${out === 'up' ? '위' : '아래'}` : ''}`;
     if (!rows.length) {
         body = `<p class="mk-msg">${st.total ? '이 기간에는 기록이 없어요. [전체]를 눌러 보세요.' : '오늘부터 기록돼요. 앱을 열 때마다 그날 평가금액이 하루 한 줄씩 쌓여요.'}</p>`;
     } else {
+        const { svg, costOut } = chartSvg(pointsOf(rows, st.mode), st.mode);
         body = `
-            ${chartSvg(pointsOf(rows, st.mode), st.mode)}
-            ${st.mode === 'value' || s.guessEst ? `<p class="chart-legend pf-hist-legend">${st.mode === 'value' ? '<span><i class="lg-value"></i>평가금액</span><span><i class="lg-cost"></i>매입금액 (넣은 돈)</span>' : ''}${s.guessEst ? '<span><i class="lg-est"></i>추정</span>' : ''}</p>` : ''}
+            ${svg}
+            ${st.mode === 'value' || s.guessEst ? `<p class="chart-legend pf-hist-legend">${st.mode === 'value' ? `<span><i class="lg-value"></i>평가금액</span><span><i class="lg-cost"></i>${costHint(s.last.c, costOut)}</span>` : ''}${s.guessEst ? '<span><i class="lg-est"></i>추정</span>' : ''}</p>` : ''}
             <ul class="rows rows-tight pf-hist-rows">
                 <li><span>${s.days < 2 ? `${md(s.last.d)} · 기록 1일` : `${ymd(s.first.d, s.last.d)} · 기록 ${s.days}일${s.est ? ` (거래 내역으로 채운 ${s.est}일 포함)` : ''}`}</span><span>${won(s.last.v)}원</span></li>
                 ${s.days < 2 ? '' : `<li><span>평가금액 변화</span><span class="tone-${tone(s.valueChange)}">${signedKrw(s.valueChange)}</span></li>

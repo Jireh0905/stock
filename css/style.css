@@ -2490,7 +2490,7 @@ p.pf-rebal-warn { margin: 8px 0; font-size: 0.75rem; line-height: 1.5; word-brea
 .pf-hist .pf-dot { fill: var(--surface); stroke: var(--text-2); stroke-width: 1.2; }
 .pf-hist.is-up .pf-dot { stroke: var(--up); }
 .pf-hist.is-down .pf-dot { stroke: var(--down); }
-.pf-hist-legend { display: flex; gap: 14px; margin: 10px 0 0; font-size: 0.75rem; color: var(--text-3); }
+.pf-hist-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 10px 0 0; font-size: 0.75rem; color: var(--text-3); }
 .pf-hist-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .pf-hist-legend i { display: inline-block; width: 16px; height: 0; border-top: 2px solid var(--text-2); }
 .pf-hist-legend i.lg-cost { border-top: 2px dashed var(--text-3); }
