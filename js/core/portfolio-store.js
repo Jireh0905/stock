@@ -11,7 +11,7 @@
  * 저장 모양 (version이 바뀌면 load에서 옮겨 적어요)
  *   {
  *     version: 1,
- *     portfolios: [{ id, name, holdings: [보유 종목], assets: [주식 외 자산], trades: [매매 기록], history: [날마다 기록], targets: {목표 %}, rebal: {비중 맞추기 설정} }],   ← 지금은 하나만 써요 (여러 개는 나중에 화면만 추가)
+ *     portfolios: [{ id, name, holdings: [보유 종목], assets: [주식 외 자산], trades: [매매 기록], history: [날마다 기록], targets: {목표 %}, rebal: {비중 맞추기 설정}, picks: [사려는 종목] }],   ← 지금은 하나만 써요 (여러 개는 나중에 화면만 추가)
  *     quotes: { 'kr:005930': { price, prev, open, session, tradedAt, delay, time, dps? (국내 주당 배당금) }, 'gold:XAU', 'coin:BTC' },   ← 마지막 시세 (오프라인일 때 지난 값)
  *     settings: { commKr, commUs, taxKr, usTax, usDeduction, etfTax, realizedUs, realizedYear, divTaxKr, divTaxUs },   ← 매도 시뮬레이션·예상 배당 설정 (바꾼 것만)
  *     backups: [{ name, at, kind: 'file' | 'copy' }],   ← 이 기기에서 만든 백업 (기기 데이터 삭제 때 지울 파일을 알려주려고. 백업 파일에는 넣지 않아요)
@@ -25,6 +25,8 @@
  *               realized?(매도: 실현 손익 원 — 국내는 수수료·세금 뺀 뒤, 미국은 수수료만 뺀 세전), fee?, tax?, avg?(매도 때 평단), at }
  *   목표 % = { 'kr:005930': 30, 'us:SCHD': 45, 'asset:<자산 id>': 10 } (비중 맞추기, features/portfolio/rebalance.js) — 종목을 빼도 남겨 둬요 (다시 담거나 되돌리면 그대로)
  *   비중 맞추기 설정 = { scope: 'stock' | 'all', tolerance: 허용 %p, usFrac: 미국 소수점 } (바꾼 것만, 처음 값은 REBAL_DEFAULTS)
+ *   사려는 종목(후보) = [{ kind, code, name, market?·exchange?·type?·en? }] — 아직 안 가진 종목을 비중 맞추기에 0주로 넣어 "몇 주 사기"를 계산해요
+ *               (유명 포트폴리오 [상위 N종목 따라가기], features/famous/). 보유 종목·평가금액·자산 추이에는 들어가지 않아요. 담으면 보유 종목이 돼요.
  *   주식 외 자산 = 펀드·CMA·채권·금·코인·예금·적금 (모양은 features/portfolio/assets.js). 예전 저장에는 없어서 load에서 빈 목록을 붙여요.
  *   날마다 기록 = { d: '2026-12-01', v: 평가금액, c: 매입금액, kr: 국내 평가금액, us: 미국 평가금액(원), o?: 주식 외 자산(원), fx: 그날 기준 환율 }
  *               (자산 추이 그래프용, 하루 한 줄 — 그날 마지막으로 받은 시세로 덮어써요, features/portfolio/history.js)
@@ -267,7 +269,7 @@ export const getQuotes = () => state.quotes;
 
 /** 받은 시세를 합쳐 저장 (담겨 있지 않은 종목의 시세는 지워요) */
 export function saveQuotes(fresh) {
-    const keep = new Set(main().holdings.map(h => quoteKey(h.kind, h.code)));
+    const keep = new Set([...main().holdings, ...(main().picks ?? [])].map(h => quoteKey(h.kind, h.code)));   // 후보 시세도 남겨요
     for (const a of main().assets) {
         if (a.type === 'gold') keep.add('gold:XAU');
         if (a.type === 'coin') keep.add(`coin:${a.code}`);
@@ -338,6 +340,18 @@ export function setTargets(obj) {
     persist();
 }
 
+/** 사려는 종목(후보) 목록 — 이미 담은 종목은 빼고 돌려줘요 (담으면 저절로 보유 종목이 돼요) */
+export function getPicks() {
+    const held = new Set(main().holdings.map(h => quoteKey(h.kind, h.code)));
+    return (main().picks ?? []).filter(p => !held.has(quoteKey(p.kind, p.code)));
+}
+
+/** 후보 통째로 바꾸기 (유명 포트폴리오 적용·되돌리기·[빼기]) */
+export function setPicks(list) {
+    main().picks = list.map(p => ({ ...p }));
+    persist();
+}
+
 /** 비중 맞추기 설정 (바꾸지 않은 칸은 처음 값) */
 export const getRebal = () => ({ ...REBAL_DEFAULTS, ...(main().rebal ?? {}) });
 
@@ -356,7 +370,7 @@ const filled = (o) => !!o && Object.keys(o).length > 0;
  * (없으면 persist가 저장을 지워요 — 그래서 바꾼 수수료·목표만 있어도 남겨야 해요)
  */
 export const hasData = () => state.portfolios.some(p => p.holdings.length > 0 || p.assets?.length > 0 || p.trades?.length > 0 || p.history?.length > 0
-    || filled(p.targets) || filled(p.rebal))
+    || filled(p.targets) || filled(p.rebal) || p.picks?.length > 0)
     || filled(state.settings) || state.backups?.length > 0;
 
 /** 매매 기록 수 (삭제 확인창 문구용) */
@@ -374,7 +388,7 @@ export const assetCount = () => state.portfolios.reduce((n, p) => n + (p.assets?
 export function exportData() {
     return {
         version: VERSION,
-        portfolios: state.portfolios.map(p => ({ id: p.id, name: p.name, holdings: p.holdings, assets: p.assets ?? [], trades: p.trades ?? [], history: p.history ?? [], targets: p.targets ?? {}, rebal: p.rebal ?? {} })),
+        portfolios: state.portfolios.map(p => ({ id: p.id, name: p.name, holdings: p.holdings, assets: p.assets ?? [], trades: p.trades ?? [], history: p.history ?? [], targets: p.targets ?? {}, rebal: p.rebal ?? {}, picks: p.picks ?? [] })),
         settings: state.settings ?? {},
     };
 }
@@ -384,7 +398,7 @@ export function replaceAll(data) {
     gen++;   // 옛 데이터로 하던 계산은 저장하지 않게
     state = {
         version: VERSION,
-        portfolios: data.portfolios.map(p => ({ id: p.id, name: p.name, holdings: p.holdings, assets: p.assets ?? [], trades: p.trades ?? [], history: p.history ?? [], targets: p.targets ?? {}, rebal: p.rebal ?? {} })),
+        portfolios: data.portfolios.map(p => ({ id: p.id, name: p.name, holdings: p.holdings, assets: p.assets ?? [], trades: p.trades ?? [], history: p.history ?? [], targets: p.targets ?? {}, rebal: p.rebal ?? {}, picks: p.picks ?? [] })),
         quotes: {},
         settings: data.settings ?? {},
         backups: state.backups ?? [],

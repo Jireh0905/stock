@@ -18,7 +18,7 @@
  */
 import { netFetch, isOnline, onNetworkChange } from '../../core/network.js';
 import { loadStockList } from '../../core/stock-search.js';
-import { getHoldings, getQuotes, getAssets, getRebal, getTargets, setTargets } from '../../core/portfolio-store.js';
+import { getHoldings, getQuotes, getAssets, getRebal, getTargets, setTargets, getPicks, setPicks, quoteKey } from '../../core/portfolio-store.js';
 import { askConfirm } from '../../core/confirm-dialog.js';
 import { getFx } from '../../core/session.js';
 import { scan } from '../../core/tradingview.js';
@@ -29,7 +29,8 @@ import { today } from '../portfolio/trade.js';
 import { sectorOf } from '../portfolio/sector.js';
 import { tickerOf } from '../portfolio/perf-data.js';
 import { listHtml, detailHtml, notFoundHtml, compareHtml, targetPlanHtml, sectorName } from './view.js';
-import { myWeights, compare, targetsFrom } from './compare.js';
+import { myWeights, compare, targetsFrom, FOLLOW_N, FOLLOW_RATIO } from './compare.js';
+import { pickTools } from './picks.js';
 
 const BASE = 'data/gurus/';
 /** 받은 지 이만큼 안 됐으면 다시 받지 않아요 (자료는 일주일에 한 번 바뀌어요) */
@@ -42,6 +43,8 @@ let listScroll = 0;
 /** 내 종목 트레이딩뷰 섹터 (트레이딩뷰 이름 → { sector, type }) · 받는 상태 */
 const mySectors = new Map();
 let mySectorState = 'ok';
+/** [상위 N종목 따라가기]용 종목 목록 도구 (시장 → pickTools 결과, 받는 중이면 Promise) */
+const tools = new Map();
 
 async function getJson(name) {
     const res = await netFetch(BASE + name, { cache: 'no-cache' });
@@ -91,7 +94,9 @@ function myPortfolio() {
 /** 내 포트폴리오 비중 맞추기 범위 안 항목 (내 포트폴리오 화면의 rebalBase와 같은 계산) */
 function rebalBase() {
     const fx = getFx();
-    return itemsOf(evaluate(getHoldings(), getQuotes(), fx).rows, evaluateAssets(getAssets(), getQuotes(), fx, today()).rows, getRebal().scope, fx);
+    const quotes = getQuotes();
+    const picks = getPicks().map(p => ({ p, q: quotes[quoteKey(p.kind, p.code)] ?? null }));
+    return itemsOf(evaluate(getHoldings(), quotes, fx).rows, evaluateAssets(getAssets(), quotes, fx, today()).rows, getRebal().scope, fx, picks);
 }
 
 /** 내 종목 섹터 이름 (한글, 내 포트폴리오 [섹터별]과 같은 글자). 아직 모르면 null */
@@ -207,7 +212,9 @@ function mountDetail(view, ctx, id) {
     let chart = saved.chart === 'pie' ? 'pie' : 'bar';
     let by = saved.by === 'sector' ? 'sector' : 'stock';
     let scope = saved.scope === 'all' ? 'all' : 'same';
-    let tmode = saved.tmode === 'trim' ? 'trim' : 'common';
+    let tmode = ['trim', 'follow'].includes(saved.tmode) ? saved.tmode : 'common';
+    let fn = FOLLOW_N.includes(saved.fn) ? saved.fn : 10;
+    let fr = FOLLOW_RATIO.includes(saved.fr) ? saved.fr : 100;
     let data = null;
     view.innerHTML = '<div class="rp-page"><section class="card"><p class="rp-msg">불러오는 중…</p></section></div>';
 
@@ -216,7 +223,19 @@ function mountDetail(view, ctx, id) {
         const mine = myWeights(rows, scope, data.market);
         const res = mine.items.length ? compare(mine, data, mySectorLabel, sectorName) : null;
         if (rows.length) loadMySectors(rows, () => { if (view.isConnected && data) draw(); });
-        const planHtml = rows.length ? targetPlanHtml(targetsFrom(rebalBase(), data, tmode), { name: data.name, mode: tmode, scopeAll: getRebal().scope === 'all' }) : '';
+        let planHtml = '';
+        if (rows.length) {
+            const t = tmode === 'follow' ? tools.get(data.market) : null;
+            const loading = tmode === 'follow' && !(t && !(t instanceof Promise));
+            if (loading && !t) {
+                tools.set(data.market, pickTools(data.market)
+                    .then(x => { tools.set(data.market, x); })
+                    .catch(err => { console.warn('[유명 포트폴리오] 종목 목록:', err); tools.set(data.market, { canPick: () => false, pickOf: () => null }); })   // 못 받으면 가진 종목만으로
+                    .finally(() => { if (view.isConnected && data) draw(); }));
+            }
+            const plan = loading ? null : targetsFrom(rebalBase(), data, tmode, { n: fn, ratio: fr, canPick: t?.canPick });
+            planHtml = targetPlanHtml(plan, { name: data.name, mode: tmode, scopeAll: getRebal().scope === 'all', market: data.market, n: fn, ratio: fr, loading });
+        }
         return compareHtml(res, { d: data, scope, hasHoldings: rows.length > 0, myCount: mine.items.length, quoteTime, sectorState: mySectorState, planHtml });
     };
     const draw = () => {
@@ -245,36 +264,43 @@ function mountDetail(view, ctx, id) {
     /** [비중 맞추기에 적용]: 확인 → 목표 저장 → 내 포트폴리오 비중 맞추기로 (이전 목표는 넘겨서 [되돌리기]) */
     const applyTargets = async () => {
         const base = rebalBase();
-        const plan = data && targetsFrom(base, data, tmode);
+        const t = tmode === 'follow' ? tools.get(data?.market) : null;
+        if (tmode === 'follow' && (!t || t instanceof Promise)) return;   // 종목 목록을 받는 중
+        const plan = data && targetsFrom(base, data, tmode, { n: fn, ratio: fr, canPick: t?.canPick });
         if (!plan) return;
         const zero = plan.rows.filter(r => r.touched && r.target === 0).length;
         const yes = await askConfirm({
             title: '비중 맞추기 목표 바꾸기',
             message: `내 포트폴리오 비중 맞추기의 목표 %를 ${data.name} 비율로 바꿀까요?\n`
-                + plan.rows.filter(r => r.touched).map(r => `· ${r.name} ${r.target.toFixed(1)}%`).join('\n')
+                + plan.rows.filter(r => r.touched).map(r => `· ${r.name}${r.isNew ? ' (새로)' : ''} ${r.target.toFixed(1)}%`).join('\n')
+                + (plan.picks.length ? `\n새 종목 ${plan.picks.length}개는 0주 후보로 넣어 몇 주 살지 계산해요.` : '')
                 + (zero ? `\n목표 0%인 ${zero}종목은 비중 맞추기에서 전량 매도로 계산돼요.` : '')
                 + '\n지금 목표는 내 포트폴리오에서 [되돌리기]로 돌아갈 수 있어요.',
             ok: '적용',
         });
         if (!yes || !view.isConnected) return;
         const before = { ...getTargets() };
+        const beforePicks = getPicks();
         const keys = new Set(base.items.map(it => it.key));
         // 지금 범위 밖 목표(다른 범위·뺀 종목)는 그대로 남겨요 (내 포트폴리오 [채우기] 버튼과 같아요)
         const rest = Object.fromEntries(Object.entries(before).filter(([k]) => !keys.has(k)));
+        setPicks(plan.picks.map(k => t?.pickOf(k)).filter(Boolean));   // follow가 아니면 후보를 비워요
         setTargets({ ...rest, ...plan.targets });
-        ctx.sendTo('portfolio', { rebalFrom: { name: data.name, before } });
+        ctx.sendTo('portfolio', { rebalFrom: { name: data.name, before, beforePicks } });
     };
 
     view.addEventListener('click', async (e) => {
         if (e.target.closest('[data-fm-retry]')) return show();
         if (e.target.closest('[data-fm-apply]')) return applyTargets();
-        const pick = e.target.closest('[data-fm-chart], [data-fm-by], [data-fm-scope], [data-fm-tmode]');
+        const pick = e.target.closest('[data-fm-chart], [data-fm-by], [data-fm-scope], [data-fm-tmode], [data-fm-fn], [data-fm-fr]');
         if (pick && !pick.disabled) {
             if (pick.dataset.fmChart) chart = pick.dataset.fmChart;
             if (pick.dataset.fmBy) by = pick.dataset.fmBy;
             if (pick.dataset.fmScope) scope = pick.dataset.fmScope;
             if (pick.dataset.fmTmode) tmode = pick.dataset.fmTmode;
-            Object.assign(saved, { chart, by, scope, tmode });
+            if (pick.dataset.fmFn) fn = Number(pick.dataset.fmFn);
+            if (pick.dataset.fmFr) fr = Number(pick.dataset.fmFr);
+            Object.assign(saved, { chart, by, scope, tmode, fn, fr });
             ctx.saveInputs({ ...saved });
             return draw();
         }

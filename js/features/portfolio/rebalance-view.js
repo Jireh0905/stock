@@ -91,7 +91,9 @@ function listHtml(base, st) {
         return `
             <li>
                 <span class="pf-rebal-name">${tagOf(it)}<span>${escapeHtml(it.name)}</span></span>
-                <span class="pf-rebal-now">${pct1(it.curPct)}</span>
+                ${it.pick
+            ? `<span class="pf-rebal-now pf-rebal-picked"><span class="pf-rebal-pick">후보</span><button type="button" class="text-btn pf-rebal-unpick" data-rebal-unpick="${escapeHtml(it.key)}" aria-label="${escapeHtml(it.name)} 후보 빼기">빼기</button></span>`
+            : `<span class="pf-rebal-now">${pct1(it.curPct)}</span>`}
                 <span class="input-wrap pf-rebal-target"><input data-target="${escapeHtml(it.key)}" inputmode="decimal" autocomplete="off"
                     placeholder="−" value="${targetText(t)}" aria-label="${escapeHtml(it.name)} 목표 비율"><span class="unit">%</span></span>
                 <span class="pf-rebal-drift tone-${has ? tone(d) : 'flat'}">${has ? driftText(d) : ''}</span>
@@ -100,7 +102,7 @@ function listHtml(base, st) {
         </ul>`;
 }
 
-/** 목표 합계 줄 + 채우기 버튼 (+ 유명 포트폴리오 비율로 채우기: famous/compare.js targetsFrom, 같이 가진 종목끼리만) */
+/** 목표 합계 줄 + 채우기 버튼 (+ 유명 포트폴리오 비율로 채우기: famous/compare.js targetsFrom — 같이 가진 종목끼리만 / 상위 10종목 따라가기) */
 function sumHtml(check, st) {
     const left = Math.round((100 - check.sum) * 100) / 100;
     const msg = check.ok
@@ -117,7 +119,8 @@ function sumHtml(check, st) {
                 <button type="button" class="mini-btn" data-rebal-fill="clear">목표 지우기</button>
                 ${st.famous?.length ? `<select class="mini-btn pf-rebal-famous" data-rebal-famous aria-label="유명 포트폴리오 비율로 채우기">
                     <option value="">유명 포트폴리오 비율로…</option>
-                    ${st.famous.map(f => `<option value="${escapeHtml(f.id)}">${escapeHtml(f.name)}</option>`).join('')}
+                    <optgroup label="같이 가진 종목끼리만">${st.famous.map(f => `<option value="${escapeHtml(f.id)}|common">${escapeHtml(f.name)}</option>`).join('')}</optgroup>
+                    <optgroup label="상위 10종목 따라가기 (새 종목 사기)">${st.famous.map(f => `<option value="${escapeHtml(f.id)}|follow">${escapeHtml(f.name)}</option>`).join('')}</optgroup>
                 </select>` : ''}
             </div>
         </div>`;
@@ -181,7 +184,7 @@ function lineHtml(l) {
     return `
         <li>
             <div class="pf-rebal-line">
-                <span class="pf-rebal-name">${tagOf(l)}<b>${escapeHtml(l.name)}</b></span>
+                <span class="pf-rebal-name">${tagOf(l)}<b>${escapeHtml(l.name)}</b>${l.pick ? '<span class="pf-rebal-pick">새로</span>' : ''}</span>
                 <span class="pf-rebal-what tone-${sell ? 'down' : 'up'}">${what}</span>
             </div>
             <div class="pf-rebal-sub">

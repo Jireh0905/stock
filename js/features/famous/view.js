@@ -4,7 +4,7 @@
 import { escapeHtml } from '../../core/stock-search.js';
 import { donutHtml } from '../portfolio/charts.js';
 import { SECTOR_KO } from '../portfolio/sector.js';
-import { TARGET_MODES } from './compare.js';
+import { TARGET_MODES, FOLLOW_N, FOLLOW_RATIO } from './compare.js';
 
 /** 종류: [키, 글자] (목록에서 이 순서로 묶어요) */
 export const KINDS = [['pension', '연기금'], ['fund', '기관'], ['investor', '유명 투자자']];
@@ -292,32 +292,47 @@ export function compareHtml(res, o) {
 /**
  * 비교 카드 아래 "이 비율로 목표 만들기" (내 포트폴리오 비중 맞추기 목표 미리 보기 + 적용 버튼)
  * @param {object | null} plan - compare.js targetsFrom 결과 (같이 가진 종목이 없으면 null)
- * @param {{ name: string, mode: 'common'|'trim', scopeAll: boolean }} o - scopeAll: 비중 맞추기 범위가 주식 + 주식 외 자산
+ * @param {{ name: string, mode: 'common'|'trim'|'follow', scopeAll: boolean, market: 'us'|'kr', n: number, ratio: number, loading?: boolean }} o
+ *   scopeAll: 비중 맞추기 범위가 주식 + 주식 외 자산 · n·ratio: [상위 N종목 따라가기] 종목 수·따라가는 정도 · loading: 종목 목록을 받는 중
  */
 export function targetPlanHtml(plan, o) {
     const modes = TARGET_MODES.map(([k, t]) => `<button type="button" role="tab" data-fm-tmode="${k}" aria-selected="${k === o.mode}">${t}</button>`).join('');
+    const follow = o.mode === 'follow';
     const head = `
         <h4 class="fm-cmp-sub">이 비율로 목표 만들기</h4>
-        <p class="rp-desc">내 포트폴리오 <b>비중 맞추기</b>의 목표 %를 ${escapeHtml(o.name)} 비율로 채워요. 가진 종목 안에서만 바꿔요 (새 종목 사기는 없어요).</p>`;
-    if (!plan) return `${head}<p class="rp-msg">같이 가진 종목이 없어서 목표를 만들 수 없어요.</p>`;
+        <p class="rp-desc">내 포트폴리오 <b>비중 맞추기</b>의 목표 %를 ${escapeHtml(o.name)} 비율로 채워요.${follow ? ' 내게 없는 종목은 <b>새로 살 후보</b>로 넣어요.' : ' 가진 종목 안에서만 바꿔요.'}</p>
+        <div class="segmented small fm-seg fm-tmode cols-3" role="tablist" aria-label="목표 만드는 방식">${modes}</div>
+        ${follow ? `
+            <div class="fm-follow">
+                <span>종목 수</span>
+                <div class="segmented small fm-seg" role="tablist" aria-label="따라갈 종목 수">${FOLLOW_N.map(n => `<button type="button" role="tab" data-fm-fn="${n}" aria-selected="${n === o.n}">${n}</button>`).join('')}</div>
+                <span>따라가는 정도</span>
+                <div class="segmented small fm-seg" role="tablist" aria-label="따라가는 정도">${FOLLOW_RATIO.map(r => `<button type="button" role="tab" data-fm-fr="${r}" aria-selected="${r === o.ratio}">${r}%</button>`).join('')}</div>
+            </div>` : ''}`;
+    const marketWord = o.market === 'us' ? '미국' : '국내';
+    if (o.loading) return `${head}<p class="rp-msg">종목 목록을 받는 중…</p>`;
+    if (!plan) {
+        return `${head}<p class="rp-msg">${follow ? `내 포트폴리오에 ${marketWord} 주식이 없어서 나눌 비중이 없어요.` : '같이 가진 종목이 없어서 목표를 만들 수 없어요. [상위 N종목 따라가기]로 새 종목까지 넣어 볼 수 있어요.'}</p>`;
+    }
+    const note = o.mode === 'common'
+        ? '같이 가진 종목들의 지금 비중 합은 그대로 두고, 그 안의 비율만 그쪽처럼 나눠요. 나머지 종목은 지금 비중 그대로예요.'
+        : o.mode === 'trim'
+            ? '그쪽과 같은 시장의 내 종목 비중 합을 같이 가진 종목에만 그쪽 비율로 나눠요. 그쪽에 없는 같은 시장 종목은 0%(전량 매도)가 돼요.'
+            : `내 ${marketWord} 주식 비중 합을 그쪽 상위 ${o.n}종목(그쪽 비중의 ${pctText(plan.cover ?? 0)}) 비율로 다시 나눠요.${o.ratio >= 100 ? ` 상위 ${o.n}종목에 없는 내 ${marketWord} 종목은 0%(전량 매도)가 돼요.` : ' 지금 내 비중과 반반 섞어요.'} 종목 목록에 없는 종목(우선주 등)은 건너뛰고 다음 종목을 넣어요.`;
     const rows = plan.rows.map(r => `
         <li class="${r.touched ? '' : 'is-same'}">
-            <span>${escapeHtml(r.name)}</span>
+            <span>${escapeHtml(r.name)}${r.isNew ? '<span class="pf-rebal-pick">새로</span>' : ''}</span>
             <span>${r.cur.toFixed(1)}% → ${r.touched ? `<b class="${r.target === 0 ? 'is-zero' : ''}">${r.target === 0 ? '0% (전량 매도)' : `${r.target.toFixed(1)}%`}</b>` : `${r.target.toFixed(1)}% <small>그대로</small>`}</span>
         </li>`).join('');
     return `
         ${head}
-        <div class="segmented small fm-seg fm-tmode" role="tablist" aria-label="목표 만드는 방식">${modes}</div>
-        <p class="pf-foot-note">${o.mode === 'common'
-        ? '같이 가진 종목들의 지금 비중 합은 그대로 두고, 그 안의 비율만 그쪽처럼 나눠요. 나머지 종목은 지금 비중 그대로예요.'
-        : '그쪽과 같은 시장의 내 종목 비중 합을 같이 가진 종목에만 그쪽 비율로 나눠요. 그쪽에 없는 같은 시장 종목은 0%(전량 매도)가 돼요.'}
-            다른 시장 종목${o.scopeAll ? '과 주식 외 자산' : ''}은 지금 비중 그대로예요.</p>
+        <p class="pf-foot-note">${note} 다른 시장 종목${o.scopeAll ? '과 주식 외 자산' : ''}은 지금 비중 그대로예요.</p>
         <ul class="rows rows-tight fm-plan">
             <li class="fm-plan-head"><span>종목</span><span>지금 → 목표</span></li>
             ${rows}
         </ul>
         <button type="button" class="save-btn fm-apply" data-fm-apply>비중 맞추기에 적용</button>
-        <p class="pf-foot-note">적용하면 지금 정해 둔 목표 %를 이 값으로 바꾸고 내 포트폴리오 비중 맞추기로 가요. 거기서 [되돌리기]로 이전 목표로 돌아갈 수 있어요.</p>`;
+        <p class="pf-foot-note">적용하면 지금 정해 둔 목표 %${plan.picks?.length ? `와 사려는 종목 ${plan.picks.length}개` : ''}를 이 값으로 바꾸고 내 포트폴리오 비중 맞추기로 가요. 거기서 [되돌리기]로 이전 목표로 돌아갈 수 있어요.${plan.picks?.length ? ' 새 종목은 0주 "후보"로 들어가서 몇 주 살지 계산해요. 실제로 산 뒤 담으면 보유 종목이 돼요.' : ''}</p>`;
 }
 
 export function notFoundHtml() {

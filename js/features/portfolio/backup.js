@@ -144,6 +144,14 @@ const validDay = (x) => isObj(x) && isDay(x.d) && isNum(x.v) && isNum(x.c) && ['
     && (x.est == null || typeof x.est === 'boolean') && (x.px == null || isStr(x.px, 4));
 
 /** 비중 맞추기 목표 이름: 'kr:005930' · 'us:BRK.B' · 'asset:<자산 id>' */
+/** 사려는 종목(후보): 종목 모양만 (수량·평단 없음) */
+function validPick(x) {
+    return isObj(x) && (x.kind === 'kr' || x.kind === 'us') && isCode(x.code) && isStr(x.name)
+        && (x.market == null || isStr(x.market, 4)) && (x.exchange == null || isCode(x.exchange))
+        && (x.type == null || isStr(x.type, 4)) && (x.en == null || isStr(x.en));
+}
+/** 후보에서 아는 칸만 남겨요 */
+const cleanPick = (x) => Object.fromEntries(['kind', 'code', 'name', 'market', 'exchange', 'type', 'en'].filter(k => x[k] != null).map(k => [k, x[k]]));
 const isTargetKey = (k) => /^(kr|us):[A-Za-z0-9.-]{1,20}$/.test(k) || /^asset:[A-Za-z0-9_-]{1,64}$/.test(k);
 
 /** 매도 설정: 아는 칸 중 맞는 숫자만 남겨요 (이상한 칸은 처음 값) */
@@ -206,11 +214,14 @@ function parseBackup(text, notJson) {
         p.assets ??= [];    // 주식 외 자산이 생기기 전 백업도
         p.targets ??= {};   // 비중 맞추기 목표 %가 생기기 전 백업도
         p.rebal ??= {};
+        p.picks ??= [];     // 사려는 종목(후보)이 생기기 전 백업도
         if (!isObj(p.targets) || Object.entries(p.targets).some(([k, v]) => !isTargetKey(k) || !isNum(v) || v < 0 || v > 100)) {
             throw new Error('비중 맞추기 목표 모양이 달라요');
         }
         if (!isObj(p.rebal)) throw new Error('비중 맞추기 설정 모양이 달라요');
         p.rebal = cleanRebal(p.rebal);
+        if (!Array.isArray(p.picks) || p.picks.some(x => !validPick(x))) throw new Error('사려는 종목 모양이 달라요');
+        p.picks = p.picks.map(cleanPick);
         if (!Array.isArray(p.assets)) throw new Error('주식 외 자산 모양이 달라요');
         const badA = p.assets.find(a => !validAsset(a));
         if (badA) throw new Error(`주식 외 자산 값이 이상해요: ${nameOf(badA)}`);

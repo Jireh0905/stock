@@ -5,6 +5,8 @@
  * 금액은 모두 원화예요 (미국 종목은 현재가 × 기준 환율).
  *
  * 범위: 주식만(처음 값) / 주식 + 주식 외 자산. 예금·적금은 만기 전에 뺄 수 없어서 늘 범위 밖이에요.
+ * 사려는 종목(후보, store.getPicks): 아직 안 가진 종목을 0주·지금 0%로 넣어요 → 목표 %만큼 "몇 주 사기" (유명 포트폴리오 [상위 N종목 따라가기]).
+ *   시세를 못 받은 후보는 다른 종목처럼 "그대로"(noquote). 후보는 팔 게 없어서 매도 계산(costsOf)에는 안 들어가요.
  *       주식 외 자산은 몇 주가 아니라 "얼마 더 넣기·빼기"(금액 줄)로 보여줘요.
  * 목표: 범위 안 모든 항목에 목표를 넣고 합계가 100%여야 계산해요. 빈 칸을 0%로 보지 않아요 (0%는 "전량 매도"라서 직접 넣어야 해요).
  *
@@ -45,13 +47,21 @@ export const assetKey = (a) => `asset:${a.id}`;
  * @param {Array} assetRows - assets.evaluateAssets().rows
  * @param {'stock' | 'all'} scope
  * @param {number} fx - 기준 환율
+ * @param {Array<{ p: object, q: object | null }>} [picks] - 사려는 종목(후보)과 그 시세 (store.getPicks, store.getQuotes)
  * @returns {{ items: Array, fixed: Array, total: number }} fixed = 범위 밖으로 뺀 예금·적금 (scope 'all'일 때)
  */
-export function itemsOf(rows, assetRows, scope, fx) {
+export function itemsOf(rows, assetRows, scope, fx, picks = []) {
     const items = rows.map(r => ({
         key: stockKey(r.h), name: r.h.name, kind: r.h.kind, value: r.valueKrw,
         unit: r.price * (r.us ? fx : 1), qty: r.h.qty, noQuote: r.noQuote, r,
     }));
+    const held = new Set(items.map(it => it.key));
+    for (const { p, q } of picks) {
+        const key = stockKey(p);
+        if (held.has(key)) continue;
+        const price = q?.price > 0 ? q.price : 0;
+        items.push({ key, name: p.name, kind: p.kind, value: 0, unit: price * (p.kind === 'us' ? fx : 1), qty: 0, noQuote: !price, r: null, pick: p });
+    }
     const fixed = [];
     if (scope === 'all') {
         for (const ar of assetRows) {

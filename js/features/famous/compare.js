@@ -92,7 +92,10 @@ export function compare(mine, d, sectorOfMine, labelOf = (s) => s) {
 }
 
 /** 목표 만들기 방식: [키, 버튼 글자] */
-export const TARGET_MODES = [['common', '같이 가진 종목끼리만'], ['trim', '그쪽에 없는 종목은 정리']];
+export const TARGET_MODES = [['common', '같이 가진 종목만'], ['trim', '없는 종목 정리'], ['follow', '상위 종목 따라가기']];
+/** [상위 N종목 따라가기]의 종목 수 · 따라가는 정도(%) 고르기 */
+export const FOLLOW_N = [5, 10, 20];
+export const FOLLOW_RATIO = [50, 100];
 
 /**
  * 0.1% 단위로 맞추고 합계를 정확히 100.0으로 (차이는 가장 큰 칸에서).
@@ -106,20 +109,25 @@ function tenths(weights, keepMin) {
 }
 
 /**
- * 유명 포트폴리오 비율로 내 비중 맞추기 목표 만들기 (가진 종목 안에서만, 새 종목 사기는 없어요)
+ * 유명 포트폴리오 비율로 내 비중 맞추기 목표 만들기
  *   common: 같이 가진 종목들의 지금 비중 합은 그대로 두고, 그 안의 비율만 그쪽처럼 나눠요. 나머지는 지금 비중 그대로.
  *   trim  : 그쪽과 같은 시장의 내 종목 비중 합을 같이 가진 종목에만 그쪽 비율로 나누고, 그쪽에 없는 같은 시장 종목은 0% (전량 매도).
- *   다른 시장 종목과 주식 외 자산은 두 방식 모두 지금 비중 그대로예요.
- * @param {{ items: Array<{ key, name, kind, curPct }> }} base - portfolio/rebalance.js itemsOf 결과 (비중 맞추기 범위)
+ *   follow: 그쪽 상위 N종목(같은 시장, 사려는 종목 = 후보 포함)으로 같은 시장 비중을 다시 나눠요 (3-B).
+ *           목표 = (1 − α) × 지금 비중 + α × (같은 시장 비중 합 × 그쪽 상위 N 안 비율). α = 따라가는 정도 (0.5 / 1)
+ *           α = 1이면 상위 N에 없는 내 같은 시장 종목은 0% (전량 매도). 내게 없는 상위 종목은 새로 살 후보(picks)가 돼요.
+ *   다른 시장 종목과 주식 외 자산은 모두 지금 비중 그대로예요. 지금 있는 후보(it.pick)는 새로 만들면서 버려요 (follow는 다시 골라요).
+ * @param {{ items: Array<{ key, name, kind, curPct, pick? }> }} base - portfolio/rebalance.js itemsOf 결과 (비중 맞추기 범위)
  * @param {object} d - data/gurus/<id>.json
- * @param {'common' | 'trim'} mode
- * @returns {{ targets: Record<string, number>, rows: Array<{ key, name, cur, target, touched }>, common: number } | null}
- *   같이 가진 종목이 없으면 null
+ * @param {'common' | 'trim' | 'follow'} mode
+ * @param {{ n?: number, ratio?: number, canPick?: (key: string) => boolean }} [opt] - follow: 종목 수, 따라가는 정도(%), 후보로 살 수 있는 종목인지 (종목 목록에 있어야 시세를 받아요)
+ * @returns {{ targets, rows: Array<{ key, name, cur, target, touched, isNew }>, common: number, picks: string[], cover?: number } | null}
+ *   picks: 새로 살 후보 종목 키 · cover: 고른 상위 N종목이 그쪽에서 차지하는 비중 % · 만들 수 없으면 null
  */
-export function targetsFrom(base, d, mode) {
+export function targetsFrom(base, d, mode, opt = {}) {
     const w = theirWeights(d);
-    const items = base.items;
+    const items = base.items.filter(it => !it.pick);
     const inMarket = (it) => it.kind === d.market;
+    if (mode === 'follow') return follow(items, d, inMarket, opt);
     const isCommon = (it) => inMarket(it) && w[it.key] > 0;
     const common = items.filter(isCommon);
     if (!common.length) return null;
@@ -132,11 +140,40 @@ export function targetsFrom(base, d, mode) {
     });
     // 지금 비중 그대로 두는 칸은 0으로 내려가지 않게 (같이 가진 종목도 0이 되면 안 돼요)
     const keep = items.map(it => !(mode === 'trim' && inMarket(it) && !isCommon(it)));
+    return finish(items, raw, keep, (it) => isCommon(it) || (mode === 'trim' && inMarket(it)), [], common.length);
+}
+
+/** [상위 N종목 따라가기] */
+function follow(items, d, inMarket, { n = 10, ratio = 100, canPick = () => true } = {}) {
+    const a = Math.min(Math.max(ratio, 0), 100) / 100;
+    const pool = items.filter(inMarket).reduce((s, it) => s + it.curPct, 0);
+    if (!(pool > 0)) return null;   // 같은 시장 종목이 하나도 없으면 나눌 비중이 없어요
+    const held = new Map(items.map(it => [it.key, it]));
+    const top = [];
+    for (const h of d.holdings ?? []) {
+        if (top.length >= n) break;
+        if (!h.k || !h.k.startsWith(`${d.market}:`) || top.some(x => x.key === h.k)) continue;
+        if (!held.has(h.k) && !canPick(h.k)) continue;   // 종목 목록에 없어 시세를 못 받는 종목은 건너뛰고 다음 종목
+        top.push({ key: h.k, name: h.n, p: h.p });
+    }
+    if (!top.length) return null;
+    const pSum = top.reduce((s, x) => s + x.p, 0);
+    const newOnes = top.filter(x => !held.has(x.key));
+    const all = [...items, ...newOnes.map(x => ({ key: x.key, name: x.name, kind: d.market, curPct: 0, isNew: true }))];
+    const topW = new Map(top.map(x => [x.key, (pool * x.p) / pSum]));
+    const raw = all.map(it => (inMarket(it) ? (1 - a) * it.curPct + a * (topW.get(it.key) ?? 0) : it.curPct));
+    // 0이 되는 건 a = 1일 때 상위 N 밖 내 같은 시장 종목뿐 (의도한 전량 매도). 나머지는 0.1%를 남겨요
+    const keep = all.map(it => !(a >= 1 && inMarket(it) && !topW.has(it.key)));
+    const res = finish(all, raw, keep, inMarket, newOnes.map(x => x.key), top.filter(x => held.has(x.key)).length);
+    res.cover = pSum;
+    return res;
+}
+
+function finish(items, raw, keep, touched, picks, common) {
     const t = tenths(raw, keep);
     const targets = Object.fromEntries(items.map((it, i) => [it.key, t[i]]));
     const rows = items.map((it, i) => ({
-        key: it.key, name: it.name, cur: it.curPct, target: t[i],
-        touched: isCommon(it) || (mode === 'trim' && inMarket(it)),
-    })).sort((a, b) => (b.touched - a.touched) || (b.cur - a.cur));
-    return { targets, rows, common: common.length };
+        key: it.key, name: it.name, cur: it.curPct, target: t[i], touched: touched(it), isNew: !!it.isNew,
+    })).sort((a, b) => (b.touched - a.touched) || (b.target - a.target) || (b.cur - a.cur));
+    return { targets, rows, common, picks };
 }
