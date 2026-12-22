@@ -12,6 +12,8 @@
  *   ★ 날짜별 종가(중계 서버 → 네이버, core/price-history.js에 저장)가 있는 종목은 기준점 대신 그날 실제 종가를 써요.
  *     휴장일은 그 전 거래일 종가. 이때는 앱을 안 연 날(실제 기록 사이 빈 날)도 채워요.
  *     점: 최근 1년은 거래일마다, 그보다 전은 주마다 마지막 거래일 (자산 추이 크기를 줄이려고)
+ *   액면분할·병합: 분할 전 거래를 지금 주식 수로 바꿔서 계산해요 (수량 × 비율, 가격 ÷ 비율).
+ *     날짜별 종가가 분할을 반영하지 않은 값이면 종가도 같은 비율로 바꿔요 (adjustSplits).
  *   미국 종목: 그날 유럽중앙은행 기준환율
  *   예금·적금: 가입일부터 그날 이자까지 정확히 / 펀드·금·코인 등: 담은 날부터 지금 값으로
  *   매매 기록이 없는 보유 종목: 담은 날부터 지금 수량·평단으로
@@ -19,7 +21,7 @@
  * 같은 날 실제 기록(앱을 연 날)이 있으면 실제가 이겨요 (portfolio-store setEstHistory).
  * 기록 한 줄의 px: 'c' = 그날 들고 있던 종목을 모두 실제 종가로 계산 / 없으면 기준점 추정이 섞였어요.
  */
-import { afterBuy } from './trade.js';
+import { afterBuy, splitFactor, toNow } from './trade.js';
 import { evalAsset } from './assets.js';
 import { rateOn } from './history.js';
 
@@ -57,28 +59,71 @@ export function anchorDates(today) {
 
 /**
  * 종목마다 매매 기록 묶기 (매도까지 다 한 종목도 넣어요)
- * @returns {Map<string, { key, kind, code, name, exchange?, recs: Array }>} recs: 날짜순 { date, side, price, qty, fx?, after? }
+ * 분할·병합 전 기록은 지금 주식 수 기준으로 바꿔서 넣어요.
+ * @returns {Map<string, { key, kind, code, name, exchange?, splits: Array, recs: Array }>}
+ *   recs: 날짜순 { date, side, price, qty, fx?, after? } · splits: 날짜순 { date, ratio }
  */
 export function stockEvents(trades, holdings) {
     const map = new Map();
     const get = (kind, code, name) => {
         const key = `${kind}:${code}`;
-        if (!map.has(key)) map.set(key, { key, kind, code, name, recs: [] });
+        if (!map.has(key)) map.set(key, { key, kind, code, name, splits: [], recs: [] });
         return map.get(key);
     };
     trades
-        .filter(t => (t.side === 'buy' || t.side === 'sell' || (t.side === 'edit' && t.after)) && /^\d{4}-\d{2}-\d{2}$/.test(t.date ?? '') && t.kind && t.code)
+        .filter(t => (t.side === 'buy' || t.side === 'sell' || t.side === 'split' || (t.side === 'edit' && t.after)) && /^\d{4}-\d{2}-\d{2}$/.test(t.date ?? '') && t.kind && t.code)
         .map((t, i) => ({ t, i }))
         .sort((a, b) => a.t.date.localeCompare(b.t.date) || (a.t.at ?? 0) - (b.t.at ?? 0) || a.i - b.i)
-        .forEach(({ t }) => get(t.kind, t.code, t.name).recs.push({ date: t.date, side: t.side, price: t.price, qty: t.qty, fx: t.fx, after: t.after }));
+        .forEach(({ t }) => {
+            const s = get(t.kind, t.code, t.name);
+            if (t.side === 'split') {
+                s.splits.push({ date: t.date, ratio: t.to / t.from });
+                // 수량·평단을 직접 맞췄으면 적은 날부터 그 값으로 (분할 뒤 다른 분할이 또 있으면 그만큼 바꿔서)
+                const day = t.at ? localIso(t.at) : t.date;
+                if (t.fixed && t.after) s.recs.push({ date: day, side: 'edit', after: afterNow(t.after, splitFactor(trades, t.kind, t.code, day)) });
+                else s.recs.push({ date: t.date, side: 'split' });
+                return;
+            }
+            const f = splitFactor(trades, t.kind, t.code, t.date);
+            s.recs.push({ ...toNow({ price: t.price, qty: t.qty }, f), date: t.date, side: t.side, fx: t.fx, after: t.after && afterNow(t.after, f) });
+        });
+    for (const s of map.values()) {
+        s.splits.sort((a, b) => a.date.localeCompare(b.date));
+        // 분할은 그날 첫 거래보다 먼저예요 (직접 맞춘 값은 적은 날로 옮겨서 다시 날짜순)
+        s.recs = s.recs.map((r, i) => ({ r, i })).sort((a, b) => a.r.date.localeCompare(b.r.date) || (b.r.side === 'split') - (a.r.side === 'split') || a.i - b.i).map(x => x.r);
+    }
     for (const h of holdings) {
         const s = get(h.kind, h.code, h.name);
         if (h.exchange) s.exchange = h.exchange;
         // 매매 기록이 하나도 없으면: 담은 날부터 지금 수량·평단으로 들고 있었다고 봐요
-        if (!s.recs.length && h.addedAt) s.recs.push({ date: localIso(h.addedAt), side: 'edit', after: { qty: h.qty, avg: h.avg, buyFx: h.buyFx ?? null } });
+        if (!s.recs.some(r => r.side !== 'split') && h.addedAt) s.recs = [{ date: localIso(h.addedAt), side: 'edit', after: { qty: h.qty, avg: h.avg, buyFx: h.buyFx ?? null } }];
     }
-    for (const [k, s] of map) if (!s.recs.length) map.delete(k);
+    for (const [k, s] of map) if (!s.recs.some(r => r.side !== 'split')) map.delete(k);
     return map;
+}
+
+/** 고침·분할 기록의 바꾼 뒤 값을 지금 주식 수로 */
+const afterNow = (a, f) => (f === 1 ? a : { ...a, qty: a.qty * f, avg: a.avg / f });
+
+/**
+ * 날짜별 종가를 지금 주식 수 기준으로 맞추기
+ *   받은 종가가 분할을 이미 반영했으면(수정주가) 분할 앞뒤 가격이 이어지고, 아니면 비율만큼 뚝 끊겨요.
+ *   앞뒤 가격 비가 1보다 분할 비율에 가까우면 분할 전 종가를 비율로 나눠요.
+ * @param {Array<[string, number]>} rows - 날짜순
+ * @param {Array<{ date, ratio }>} splits - 날짜순
+ * @param {number} [priceNow] - 지금 가격 (분할한 날 뒤의 종가가 아직 없을 때)
+ */
+export function adjustSplits(rows, splits, priceNow = 0) {
+    let out = rows;
+    for (const { date, ratio } of [...splits].reverse()) {
+        const i = out.findIndex(r => r[0] >= date);
+        const cut = i < 0 ? out.length : i;
+        const after = i < 0 ? priceNow : out[i][1];
+        if (!cut || !(after > 0) || ratio === 1) continue;
+        const gap = Math.log(out[cut - 1][1] / after);
+        if (Math.abs(gap - Math.log(ratio)) < Math.abs(gap)) out = out.map((r, k) => (k < cut ? [r[0], r[1] / ratio] : r));
+    }
+    return out;
 }
 
 /** 자산이 들어오기 시작한 날 (예금·적금은 가입일, 나머지는 담은 날) */
@@ -151,7 +196,8 @@ export function backfillHistory({ stocks, assets, perf, fxRows, quotes, fxNow, t
 
     const items = [];
     for (const s of stocks.values()) {
-        const rows = daily.get(s.key);
+        const raw = daily.get(s.key);
+        const rows = raw && s.splits.length ? adjustSplits(raw, s.splits, quotes[s.key]?.price ?? perf.get(s.key)?.close) : raw;
         const knots = rows?.length ? null : knotsOf(s, perf.get(s.key), today);
         if (!rows?.length && !knots.length) { res.noPrice.push(s.name); continue; }
         items.push({ s, rows, knots, us: s.kind === 'us', h: { kind: s.kind, qty: 0, avg: 0, buyFx: null }, next: 0 });
@@ -184,6 +230,8 @@ export function backfillHistory({ stocks, assets, perf, fxRows, quotes, fxNow, t
                 else if (r.side === 'sell') {
                     h.qty = Math.round((h.qty - Math.min(r.qty, h.qty)) * 1e8) / 1e8;
                     if (!(h.qty > 0)) Object.assign(h, { qty: 0, avg: 0, buyFx: null });
+                } else if (r.side === 'split') {
+                    if (h.kind === 'kr') h.qty = Math.floor(h.qty + 1e-6);   // 국내는 1주 미만을 돈으로 받아요
                 } else Object.assign(h, { qty: r.after.qty, avg: r.after.avg, buyFx: r.after.buyFx ?? null });
             }
             const h = it.h;

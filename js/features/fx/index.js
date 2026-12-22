@@ -10,7 +10,8 @@
  * 출처 8곳을 한꺼번에 요청하고, 하나씩 도착할 때마다 다시 그려요.
  * 한 곳이 실패해도 그 줄만 "불러오지 못했어요 · 다시 시도"가 나오고 나머지는 그대로예요.
  */
-import { SOURCES, TENORS, dollarIndex, GRAMS_PER_OZ, KR_BASE_RATE } from './sources.js';
+import { todayText } from '../../core/fx-history.js';
+import { SOURCES, TENORS, dollarIndex, GRAMS_PER_OZ, KR_BASE_RATE, krRateStatus } from './sources.js';
 import { getFx, setFx, onReset } from '../../core/session.js';
 import { showToast } from '../../core/toast.js';
 import { clockTime } from '../../core/format.js';
@@ -247,7 +248,9 @@ function ratesCard() {
     // 한국 기준 금리: 받아올 곳이 없어서 코드에 적어둔 값 (sources.js의 KR_BASE_RATE)
     const kr = KR_BASE_RATE;
     const krRows = row('기준 금리', `${kr.since.slice(0, 4)}년 ${shortDate(kr.since)}부터 · 전 ${fixed(kr.prev)}%`, `${fixed(kr.rate)}%`, bpChange(kr.rate, kr.prev));
-    const krMeta = '한국은행 · 코드에 적어 둔 값 (바뀌면 직접 고쳐요)';
+    const { due, next } = krRateStatus(todayText());
+    const krMeta = `한국은행 · 코드에 적어 둔 값${next ? ` · 다음 결정 ${+next.slice(0, 4)}년 ${shortDate(next)}` : ''}`;
+    const krDue = due ? `<li class="mk-warn">기준 금리 결정일(${shortDate(due)})이 됐어요. 값이 바뀌었는지 확인해 주세요.</li>` : '';
 
     // 한국 국채 금리: 트레이딩뷰 (실시간)
     let krBonds = placeholder('tv');
@@ -263,7 +266,7 @@ function ratesCard() {
         <section class="card mk-card">
             <h2 class="card-title">금리</h2>
             <ul class="mk-list">
-                ${section('한국 기준 금리', krMeta)}${krRows}
+                ${section('한국 기준 금리', krMeta)}${krRows}${krDue}
                 ${section('한국 국채 금리', krBondMeta)}${krBonds}
                 ${section('미국 기준 금리', fedMeta)}${fed}
                 ${section('미국 국채 금리', ustMeta)}${ust}

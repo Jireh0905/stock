@@ -8,7 +8,11 @@
  *   - 브라우저가 저장을 막으면(사생활 보호 모드 등) 이 창에서만 기억하고, 화면에 그 사실을 알려요 (isPersistent).
  * MFC로 치면 레지스트리·ini 파일에 저장하는 것과 비슷해요. 다만 PC 전체가 아니라 이 브라우저·이 사이트 몫이에요.
  *
- * 저장 모양 (version이 바뀌면 load에서 옮겨 적어요)
+ * 저장된 데이터를 못 읽으면(깨짐·더 새 버전) 원본을 건드리지 않고 저장을 멈춰요 (getProblem).
+ *   화면이 복구 카드를 보여주고, 사용자가 하나를 고르면(restoreGood · startNew · replaceAll) 다시 저장해요.
+ *   되돌릴 수 있게 정상으로 열린 데이터를 하루 한 번 GOOD_KEY에 한 벌 더 둬요 (ini 파일의 .bak처럼).
+ *
+ * 저장 모양 (모양을 바꿔도 되도록 version은 올리지 말고 칸을 더해요: 올리면 열려 있던 옛 화면이 새 데이터를 못 읽어요)
  *   {
  *     version: 1,
  *     portfolios: [{ id, name, holdings: [보유 종목], assets: [주식 외 자산], trades: [매매 기록], history: [날마다 기록], targets: {목표 %}, rebal: {비중 맞추기 설정}, picks: [사려는 종목] }],   ← 지금은 하나만 써요 (여러 개는 나중에 화면만 추가)
@@ -20,9 +24,10 @@
  *               qty, avg (국내 원 / 미국 달러), buyFx (미국 매수 환율, null이면 기준 환율), addedAt,
  *               etfTax?(국내 ETF: 과세 ETF인지 사용자가 바꾼 값, 없으면 자동 — features/portfolio/etf-tax.js),
  *               sector?(비중 도넛 [섹터별]: 사용자가 직접 고른 섹터, 없으면 자동 — features/portfolio/sector.js) }
- *   매매 기록 = { id, date: '2026-12-01', side: 'buy' | 'sell' | 'edit'(고침), kind, code, name, price, qty, fx?(미국 환율),
+ *   매매 기록 = { id, date: '2026-12-01', side: 'buy' | 'sell' | 'edit'(고침) | 'split'(분할·병합), kind, code, name, price, qty, fx?(미국 환율),
  *               before?·after?(고침: { avg, qty, buyFx } 바꾸기 전·뒤),
- *               realized?(매도: 실현 손익 원 — 국내는 수수료·세금 뺀 뒤, 미국은 수수료만 뺀 세전), fee?, tax?, avg?(매도 때 평단), at }
+ *               realized?(매도: 실현 손익 원 — 국내는 수수료·세금 뺀 뒤, 미국은 수수료만 뺀 세전), fee?, tax?, avg?(매도 때 평단), at,
+ *               from?·to?(분할·병합: from주 → to주), fixed?(분할: 사용자가 수량·평단을 직접 맞춤), fxOk?(환율을 확인한 기록) }
  *   목표 % = { 'kr:005930': 30, 'us:SCHD': 45, 'asset:<자산 id>': 10 } (비중 맞추기, features/portfolio/rebalance.js) — 종목을 빼도 남겨 둬요 (다시 담거나 되돌리면 그대로)
  *   비중 맞추기 설정 = { scope: 'stock' | 'all', tolerance: 허용 %p, usFrac: 미국 소수점 } (바꾼 것만, 처음 값은 REBAL_DEFAULTS)
  *   사려는 종목(후보) = [{ kind, code, name, market?·exchange?·type?·en? }] — 아직 안 가진 종목을 비중 맞추기에 0주로 넣어 "몇 주 사기"를 계산해요
@@ -33,6 +38,10 @@
  *               est?(거래 내역으로 채운 추정 기록), px?('c': 그날 실제 종가로 계산)
  */
 const KEY = 'stockTools.portfolio';
+/** 마지막으로 정상으로 열린 데이터 한 벌: 첫 줄은 날짜, 그다음은 KEY에 있던 글자 그대로 */
+const GOOD_KEY = 'stockTools.portfolioGood';
+/** 읽지 못해서 따로 옮겨 둔 원본 (복구를 고른 뒤, 가장 최근 것 하나) */
+const BROKEN_KEY = 'stockTools.portfolioBroken';
 const VERSION = 1;
 const listeners = new Set();
 /**
@@ -48,35 +57,152 @@ let persistent = true;
 
 const empty = () => ({ version: VERSION, portfolios: [{ id: 'main', name: '내 포트폴리오', holdings: [], assets: [], trades: [], history: [], targets: {}, rebal: {} }], quotes: {}, settings: {}, backups: [] });
 
+/** 저장된 데이터를 못 읽은 상태 { kind: 'broken' | 'newer', raw } — null이 아니면 아무것도 저장하지 않아요 */
+let problem = null;
+
+const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+/** 목록 칸이 맞는지 (예전 저장에는 없는 칸도 있어서 비어 있는 건 괜찮아요) */
+const listOk = (x) => x == null || (Array.isArray(x) && x.every(isObj));
+const objOk = (x) => x == null || isObj(x);
+
+/**
+ * 저장된 글자 → 데이터
+ * @returns {{ state: object } | { problem: 'broken' | 'newer' }}
+ */
+function readState(raw) {
+    let saved;
+    try { saved = JSON.parse(raw); } catch { return { problem: 'broken' }; }
+    if (isObj(saved) && saved.version > VERSION) return { problem: 'newer' };
+    if (!isObj(saved) || saved.version !== VERSION || !Array.isArray(saved.portfolios) || !saved.portfolios.length) return { problem: 'broken' };
+    const ok = saved.portfolios.every(p => isObj(p) && Array.isArray(p.holdings) && [p.holdings, p.assets, p.trades, p.history, p.picks].every(listOk)
+        && objOk(p.targets) && objOk(p.rebal));
+    if (!ok || !objOk(saved.quotes) || !objOk(saved.settings) || !listOk(saved.backups)) return { problem: 'broken' };
+    saved.quotes ??= {};
+    saved.settings ??= {};
+    saved.backups ??= [];
+    saved.portfolios.forEach(p => { p.trades ??= []; p.history ??= []; p.assets ??= []; p.targets ??= {}; p.rebal ??= {}; });
+    return { state: saved };
+}
+
+const read = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
+const drop = (key) => { try { localStorage.removeItem(key); } catch { /* 막혀 있으면 지울 것도 없어요 */ } };
+
+/** 내 기기 날짜 'YYYY-MM-DD' */
+const dayText = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** 보관한 정상본 → { day, raw } (없거나 그것도 못 읽으면 null) */
+function readGood() {
+    const text = read(GOOD_KEY);
+    const cut = text?.indexOf('\n') ?? -1;
+    if (cut < 0) return null;
+    const raw = text.slice(cut + 1);
+    return readState(raw).state ? { day: text.slice(0, cut), raw } : null;
+}
+
+/** 정상으로 열린 데이터를 하루 한 번 한 벌 더 (자리가 없으면 건너뛰어요) */
+function keepGood(raw) {
+    const day = dayText();
+    if (read(GOOD_KEY)?.startsWith(`${day}\n`)) return;
+    try { localStorage.setItem(GOOD_KEY, `${day}\n${raw}`); } catch { /* 자리가 없으면 지난번 정상본을 그대로 둬요 */ }
+}
+
 function load() {
+    problem = null;
+    let raw;
     try {
-        const raw = localStorage.getItem(KEY);
-        if (!raw) return empty();
-        const saved = JSON.parse(raw);
-        if (saved?.version !== VERSION || !Array.isArray(saved.portfolios) || !saved.portfolios.length) return empty();
-        saved.quotes ??= {};
-        saved.settings ??= {};
-        saved.backups ??= [];
-        saved.portfolios.forEach(p => { p.trades ??= []; p.history ??= []; p.assets ??= []; p.targets ??= {}; p.rebal ??= {}; });
-        return saved;
+        raw = localStorage.getItem(KEY);
     } catch {
-        persistent = false;
+        persistent = false;   // 브라우저가 저장소를 막았어요
         return empty();
     }
+    if (!raw) return empty();
+    const res = readState(raw);
+    if (res.problem) {
+        console.warn('[포트폴리오] 저장된 데이터를 읽지 못했어요:', res.problem);
+        problem = { kind: res.problem, raw };
+        return empty();
+    }
+    keepGood(raw);
+    return res.state;
 }
 
 let state = load();
 
 function persist() {
-    try {
-        // 아무것도 안 담았으면 기기에 남기지 않아요 (빈 칸을 만들어 두지 않게)
-        if (!hasData()) localStorage.removeItem(KEY);
-        else localStorage.setItem(KEY, JSON.stringify(state));
-        persistent = true;
-    } catch {
-        persistent = false;   // 저장 공간이 꽉 찼거나 막혀 있어요 → 이 창에서만 기억
+    if (!problem) {
+        try {
+            // 아무것도 안 담았으면 기기에 남기지 않아요 (빈 칸을 만들어 두지 않게)
+            if (!hasData()) { localStorage.removeItem(KEY); localStorage.removeItem(GOOD_KEY); }
+            else save(JSON.stringify(state));
+            persistent = true;
+        } catch {
+            persistent = false;   // 저장 공간이 꽉 찼거나 막혀 있어요 → 이 창에서만 기억
+        }
     }
     listeners.forEach(fn => fn());
+}
+
+/** 저장 (자리가 없으면 정상본 한 벌을 비우고 한 번 더: 지금 데이터가 먼저예요) */
+function save(raw) {
+    try {
+        localStorage.setItem(KEY, raw);
+    } catch (err) {
+        if (read(GOOD_KEY) == null) throw err;
+        drop(GOOD_KEY);
+        localStorage.setItem(KEY, raw);
+    }
+}
+
+/* ---------- 저장된 데이터를 못 읽었을 때 ---------- */
+
+/**
+ * 못 읽은 상태 (정상이면 null)
+ * @returns {{ kind: 'broken' | 'newer', raw: string, goodDay: string | null } | null}
+ */
+export const getProblem = () => (problem ? { ...problem, goodDay: readGood()?.day ?? null } : null);
+
+/** 못 읽은 원본을 BROKEN_KEY로 옮겨 적어요 @returns {boolean} 적었는지 (자리가 없으면 false → 원본을 그대로 둬요) */
+function keepBroken() {
+    if (!problem) return true;
+    try {
+        localStorage.setItem(BROKEN_KEY, problem.raw);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/** 마지막 정상본으로 되돌리기 (못 읽은 원본은 따로 보관) @returns {boolean} 되돌렸는지 */
+export function restoreGood() {
+    const good = readGood();
+    if (!problem || !good || !keepBroken()) return false;
+    try { localStorage.setItem(KEY, good.raw); } catch { return false; }
+    gen++;
+    state = load();
+    listeners.forEach(fn => fn());
+    deviceListeners.forEach(fn => fn());
+    return true;
+}
+
+/** 빈 포트폴리오로 새로 시작 (못 읽은 원본은 따로 보관) @returns {boolean} */
+export function startNew() {
+    if (!problem || !keepBroken()) return false;
+    gen++;
+    problem = null;
+    state = empty();
+    persist();
+    deviceListeners.forEach(fn => fn());
+    return true;
+}
+
+/** 따로 보관한 못 읽은 원본 글자 (없으면 null) */
+export const getBroken = () => read(BROKEN_KEY);
+
+/** 보관한 못 읽은 원본 지우기 */
+export function clearBroken() {
+    drop(BROKEN_KEY);
+    listeners.forEach(fn => fn());
+    deviceListeners.forEach(fn => fn());
 }
 
 /** 바뀔 때마다 알려줘요. @returns 그만 듣기 함수 */
@@ -184,6 +310,14 @@ export function addTrade(t) {
     return item;
 }
 
+/** 기록 고치기 (환율 바로잡기) */
+export function updateTrade(id, patch) {
+    const t = main().trades.find(x => x.id === id);
+    if (!t) return;
+    Object.assign(t, patch);
+    persist();
+}
+
 /** 기록 지우기 (보유 종목은 그대로) @returns { item, index } (되돌리기용) 또는 null */
 export function removeTrade(id) {
     const list = main().trades;
@@ -251,6 +385,28 @@ export function setEstHistory(entries) {
     list.splice(0, list.length, ...[...add, ...real].sort((a, b) => a.d.localeCompare(b.d)));
     persist();
     return add.length;
+}
+
+/**
+ * 그 기간의 실제 기록을 추정으로 표시 (분할한 날 ~ 앱에 적기 전날: 옛 수량 × 바뀐 가격으로 남은 기록).
+ * 다음에 과거를 채울 때 새로 계산한 값으로 바뀌고, 못 채우는 동안은 그대로 보여요.
+ * @returns {Array} 표시하기 전 기록 (되돌리기용)
+ */
+export function markEstimated(from, before) {
+    const rows = main().history.filter(x => !x.est && x.d >= from && x.d < before);
+    const old = rows.map(x => ({ ...x }));
+    rows.forEach(x => { x.est = true; });
+    if (rows.length) persist();
+    return old;
+}
+
+/** markEstimated 되돌리기: 그날 기록을 원래 값으로 */
+export function restoreHistory(rows) {
+    if (!rows.length) return;
+    const days = new Set(rows.map(x => x.d));
+    const list = main().history;
+    list.splice(0, list.length, ...[...list.filter(x => !days.has(x.d)), ...rows].sort((a, b) => a.d.localeCompare(b.d)));
+    persist();
 }
 
 /** 추정 기록만 지우기 @returns {number} 지운 날 수 */
@@ -393,8 +549,13 @@ export function exportData() {
     };
 }
 
-/** 백업으로 통째로 바꾸기 (검사는 backup.js가 먼저 해요). 이 기기에서 만든 백업 목록은 이 기기 것이라 그대로 둬요 */
+/**
+ * 백업으로 통째로 바꾸기 (검사는 backup.js가 먼저 해요). 이 기기에서 만든 백업 목록은 이 기기 것이라 그대로 둬요
+ * @returns {boolean} 바꿨는지 (못 읽은 원본을 따로 보관할 자리가 없으면 false)
+ */
 export function replaceAll(data) {
+    if (!keepBroken()) return false;
+    problem = null;
     gen++;   // 옛 데이터로 하던 계산은 저장하지 않게
     state = {
         version: VERSION,
@@ -404,6 +565,7 @@ export function replaceAll(data) {
         backups: state.backups ?? [],
     };
     persist();
+    return true;
 }
 
 /* ---------- 이 기기에서 만든 백업 ---------- */
@@ -463,8 +625,8 @@ export function setAlias(key, stock) {
     deviceListeners.forEach(fn => fn());
 }
 
-/** 기기 저장 데이터 삭제로 지울 게 있는지: 포트폴리오(hasData) + 캡처 글자로 고른 종목 이름 + 카드 접기 상태 */
-export const hasDeviceData = () => hasData() || filled(aliases) || filled(fold);
+/** 기기 저장 데이터 삭제로 지울 게 있는지: 포트폴리오(hasData) + 못 읽은 원본·정상본 + 캡처 글자로 고른 종목 이름 + 카드 접기 상태 */
+export const hasDeviceData = () => hasData() || !!problem || read(BROKEN_KEY) != null || read(GOOD_KEY) != null || filled(aliases) || filled(fold);
 
 /** 이 기기에서 만든 백업 (오래된 것부터) */
 export const getBackups = () => state.backups ?? [];
@@ -472,9 +634,12 @@ export const getBackups = () => state.backups ?? [];
 /** 이 기기에 저장한 포트폴리오를 모두 지워요 (메뉴 → 기기 저장 데이터 삭제) */
 export function clearAll() {
     gen++;   // 하던 과거 채우기·거래 내역 담기가 끝나도 저장하지 않게
+    problem = null;
     state = empty();
     try {
         localStorage.removeItem(KEY);
+        localStorage.removeItem(GOOD_KEY);
+        localStorage.removeItem(BROKEN_KEY);
         localStorage.removeItem(FOLD_KEY);
         localStorage.removeItem(ALIAS_KEY);
     } catch { /* 막혀 있으면 지울 것도 없어요 */ }

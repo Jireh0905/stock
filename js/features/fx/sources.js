@@ -241,13 +241,32 @@ export async function loadTv() {
 
 /**
  * 한국은행 기준 금리. 받아올 곳이 없어서(한국은행 API는 브라우저에서 막혀요) 코드에 적어둬요.
- * 1년에 8번 금융통화위원회가 정하니까, 바뀌면 여기 세 줄만 고치면 돼요. (출처: 한국은행 ECOS 722Y001)
+ * 1년에 8번 금융통화위원회가 정하니까, 결정이 있으면 여기를 고쳐요. (출처: 한국은행 ECOS 722Y001)
+ *   바뀌었으면 rate·since·prev와 checked를, 그대로면 checked만 고쳐요.
  */
 export const KR_BASE_RATE = {
-    rate: 3.0,           // 지금 기준 금리 (%)
-    since: '2026-08-27', // 이 값이 적용된 날
-    prev: 2.75,          // 바로 전 기준 금리 (%)
+    rate: 3.25,            // 지금 기준 금리 (%)
+    since: '2026-11-26',   // 이 값이 적용된 날
+    prev: 3.0,             // 바로 전 기준 금리 (%)
+    checked: '2026-12-22', // 이 값이 맞는지 마지막으로 확인한 날
 };
+
+/** 금융통화위원회가 기준 금리를 정하는 날 (해마다 연말에 다음 해 일정이 나와요 → 끝에 덧붙여요) */
+export const KR_RATE_MEETINGS = [
+    '2027-01-14', '2027-02-25', '2027-04-09', '2027-05-27', '2027-07-15', '2027-08-26', '2027-10-15', '2027-11-25',
+];
+
+/**
+ * 적어 둔 한국 기준 금리를 아직 믿어도 되는지
+ *   마지막으로 확인한 뒤에 결정일이 왔으면 due(그 결정일), 아니면 next(다음 결정일).
+ *   결정일을 다 지나 일정이 없으면 둘 다 null이에요.
+ * @param {string} today - 'YYYY-MM-DD'
+ * @returns {{ due: string | null, next: string | null }}
+ */
+export function krRateStatus(today, checked = KR_BASE_RATE.checked, meetings = KR_RATE_MEETINGS) {
+    const due = meetings.filter(d => d > checked && d <= today).at(-1) ?? null;
+    return { due, next: due ? null : meetings.find(d => d > today) ?? null };
+}
 
 /** 트로이온스 → 그램 (금 무게 단위) */
 export const GRAMS_PER_OZ = 31.1034768;

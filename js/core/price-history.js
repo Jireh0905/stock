@@ -9,6 +9,7 @@
  *
  * 저장 모양 (종목마다 한 줄): { key: 'kr:005930', rows: [['2021-01-04', 83000], ...], from, to, at, code, missing? }
  *   from·to: 받아 본 기간 (휴장일·상장 전이라 값이 없어도 받아 본 기간이에요) · at: 마지막으로 받은 시각
+ *   split: 이 종목에 적힌 마지막 분할·병합 날 (달라지면 옛 기준 종가가 섞일 수 있어 처음부터 다시 받아요)
  *   missing: 중계가 종목을 못 찾았어요 → 7일 동안 다시 묻지 않아요
  * 오늘 값은 장중에 바뀌어서 저장하지 않아요 (국내는 어제까지).
  * 미국은 뉴욕 시각으로 장이 끝나 종가가 굳은 날까지만 저장해요 (usSettledDay). 한국 0~6시(서머타임 5시)에는
@@ -100,6 +101,9 @@ function usSettledDay(now = new Date()) {
     return hour >= 18 ? day : addDays(day, -1);
 }
 
+/** 저장한 종가가 지금 적힌 분할·병합까지 반영한 것인지 */
+const sameSplit = (rec, s) => (rec.split ?? null) === (s.split ?? null);
+
 /** 날짜 순서로 합치기 (같은 날은 새 값) */
 function merge(a, b) {
     const m = new Map(a);
@@ -109,7 +113,7 @@ function merge(a, b) {
 
 /**
  * 종목 시세를 from부터 어제까지 갖춰 두기 (모자란 기간만 받아요)
- * @param {{ kind, code, exchange? }} s
+ * @param {{ kind, code, exchange?, split? }} s - split: 마지막 분할·병합 날 (없으면 비워요)
  * @param {string} from - 'YYYY-MM-DD'
  * @param {string} today - 'YYYY-MM-DD' (내 기기 날짜)
  * @returns {Promise<{ rows: Array<[string, number]>, fetched: boolean } | null>} 못 받았으면 null (저장한 것도 없을 때)
@@ -124,6 +128,7 @@ export async function ensureSeries(s, from, today) {
     let rec = await getSeries(key).catch(() => undefined);
     if (rec?.missing && Date.now() - rec.at < RETRY_MISSING) return null;
     if (rec?.missing) rec = undefined;
+    if (rec && !sameSplit(rec, s)) rec = undefined;
     // 예전에 장중 값까지 받아 둔 기록: 굳지 않은 날은 버리고, 그 날부터 다시 받게 해요
     if (rec && rec.to > end) rec = { ...rec, to: end, rows: rec.rows.filter(r => r[0] <= end), at: 0 };
     const asks = [];
@@ -149,7 +154,7 @@ export async function ensureSeries(s, from, today) {
         await putSeries({ key, rows: [], from, to: end, at: Date.now(), code: null, missing: true });
         return null;
     }
-    await putSeries({ key, rows, from: range[0], to: range[1], at: Date.now(), code });
+    await putSeries({ key, rows, from: range[0], to: range[1], at: Date.now(), code, ...(s.split ? { split: s.split } : {}) });
     return { rows, fetched: true };
 }
 
@@ -176,7 +181,7 @@ export async function ensureMany(list, today, onProgress = () => {}) {
                 console.warn('[날짜별 시세]', s.code, err);
                 // 받기는 실패해도 저장해 둔 것이 있으면 써요 (지운 뒤에는 열지 않아요 — 빈 저장소가 다시 생기지 않게)
                 const rec = g === gen ? await getSeries(`${s.kind}:${s.code}`).catch(() => undefined) : undefined;
-                if (rec?.rows?.length) series.set(`${s.kind}:${s.code}`, rec.rows);
+                if (rec?.rows?.length && sameSplit(rec, s)) series.set(`${s.kind}:${s.code}`, rec.rows);
                 else failed.push(s.name ?? s.code);
             }
             onProgress(++done, list.length);

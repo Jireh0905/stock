@@ -816,7 +816,7 @@ input[type="date"] { min-width: 0; max-width: 100%; }
 .note.note-warn { background: var(--up-weak); color: var(--up); }
 
 /* 적립식 계산기 */
-.hint.is-warn { color: var(--up); }
+.hint.is-warn, .hint .is-warn { color: var(--up); }
 .field.is-muted { opacity: .45; }
 /* 막대그래프 (saving/chart.js가 그리는 SVG). 색을 CSS 변수로 줘서 다크 모드에서도 맞게 */
 .chart-caption {
@@ -1449,6 +1449,7 @@ body[data-typing] .toast.show { transform: translate(-50%, 0); }
 }
 .mk-foot .mini-btn { margin-left: 0; padding: 5px 10px; font-size: 0.75rem; }
 .mk-note { margin: 10px 0 0; font-size: 0.6875rem; line-height: 1.5; color: var(--text-3); }
+.mk-warn { padding: 2px 0 10px; font-size: 0.75rem; line-height: 1.5; color: var(--up); }
 
 .mk-live { color: var(--up); font-weight: 600; }
 
@@ -1930,6 +1931,12 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
     word-break: keep-all;
 }
 .pf-notice.is-warn { color: var(--up); }
+/* 저장된 포트폴리오를 못 읽었을 때 복구 카드 */
+.pf-recover p { margin: 0 0 14px; font-size: 0.875rem; line-height: 1.6; color: var(--text-2); word-break: keep-all; }
+.pf-recover .save-btn { width: 100%; margin-bottom: 8px; }
+.pf-recover .pf-form-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 8px; }
+.pf-recover .pf-foot-note { margin: 12px 0 0; font-size: 0.75rem; }
+.pf-recover .text-btn { margin-top: 6px; }
 .pf-fx {
     display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
     margin: 4px 4px 16px;
@@ -2187,7 +2194,7 @@ button:focus-visible, summary:focus-visible, a:focus-visible, .history-item:focu
 .pf-grid [data-slot="log"] { order: 8; }
 .pf-grid [data-slot="sell"] { order: 9; }
 .pf-grid [data-slot="backup"] { order: 10; }
-.pf-add[hidden] { display: none; }
+.pf-add[hidden], .pf-grid[hidden] { display: none; }
 @container (min-width: 760px) {
     .pf-page { max-width: 920px; }
     .pf-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 20px; align-items: start; }
@@ -2434,8 +2441,8 @@ p.pf-rebal-warn { margin: 8px 0; font-size: 0.75rem; line-height: 1.5; word-brea
 .pf-etf-why .mini-btn { margin: 0; }
 
 /* ---------- 포트폴리오: 추가 매수·매도 기록·매매 기록·백업 (portfolio/trade-view.js) ---------- */
-.segmented.pf-mode { grid-template-columns: repeat(3, 1fr); margin: 14px 0 18px; padding: 3px; }
-.pf-mode button { height: 34px; font-size: 0.8125rem; }
+.segmented.pf-mode { grid-template-columns: repeat(4, 1fr); margin: 14px 0 18px; padding: 3px; }
+.pf-mode button { height: 34px; padding: 0 2px; font-size: 0.8125rem; white-space: nowrap; }
 .pf-trade .input-wrap input { height: 46px; font-size: 1rem; }
 .pf-trade .field { margin-bottom: 14px; }
 .pf-trade input[type="date"] { padding-right: 10px; font-size: 1rem; }
@@ -2459,7 +2466,13 @@ p.pf-rebal-warn { margin: 8px 0; font-size: 0.75rem; line-height: 1.5; word-brea
 .pf-log-side { flex-shrink: 0; padding: 0 6px; border-radius: 5px; font-size: 0.6875rem; font-weight: 700; line-height: 1.6; }
 .pf-log-side.is-buy { background: var(--up-weak); color: var(--up); }
 .pf-log-side.is-sell { background: var(--down-weak); color: var(--down); }
-.pf-log-side.is-edit { background: var(--surface-2); color: var(--text-2); }
+.pf-log-side.is-edit, .pf-log-side.is-split { background: var(--surface-2); color: var(--text-2); }
+/* 과거 매수일로 담은 미국 종목의 환율 확인 */
+.pf-fxfix { margin: 0 0 14px; padding: 12px 14px; border-radius: var(--radius-sm); background: var(--surface-2); font-size: 0.8125rem; line-height: 1.5; }
+.pf-fxfix p { margin: 0 0 8px; color: var(--text-2); word-break: keep-all; }
+.pf-fxfix ul { margin: 0; padding: 0; list-style: none; }
+.pf-fxfix li { padding: 8px 0; border-top: 1px solid var(--border); }
+.pf-fxfix li > div { display: flex; gap: 6px; margin-top: 6px; }
 .pf-edit-note { margin-top: 12px; word-break: keep-all; }
 .pf-log-name { flex: 1; min-width: 0; font-size: 0.875rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pf-log-del {

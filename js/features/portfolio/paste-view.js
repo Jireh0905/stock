@@ -8,6 +8,7 @@
  */
 import { escapeHtml } from '../../core/stock-search.js';
 import { parseNumber, wonPrecise, won } from '../../core/format.js';
+import { fxDateLabel } from '../../core/fx-history.js';
 import { kindTag, usdFieldHtml } from './view.js';
 import { VALUE_KINDS } from './assets.js';
 
@@ -27,6 +28,7 @@ const GUIDE = `
 
 /**
  * @param {{ open, text, rows, note, target, mode, date }} paste - index.js의 상태 (mode: 'hold' 보유 화면 | 'trade' 거래 내역)
+ *   보유 화면을 과거 매수일로 담을 때 paste.fx = { date, rate, fxDate, busy, error } (그날 환율, 새로 담는 미국 종목이 있을 때)
  * @param {{ checkedCount: number, today: string, fx: number, krw: boolean }} opt
  *   fx: 기준 환율 · krw: 미국 평단을 원화로 넣는 중 ([$ ⇄ ₩], 담기·고치기 칸처럼 이 창에서 기억)
  */
@@ -43,12 +45,12 @@ export function pasteHtml(paste, { checkedCount, today, fx = 0, krw = false }) {
         <label class="field pf-paste-date">
             <span class="field-label">${trade ? '날짜를 못 읽은 건의 날짜' : '매수일'}</span>
             <input type="date" data-paste-date value="${escapeHtml(paste.date)}" max="${today}" aria-label="${trade ? '날짜를 못 읽은 건의 날짜' : '매수일'}">
-            <span class="hint">${trade ? '그 건들은 이 날짜로 기록해요.' : '매매 기록에 이 날짜로 매수가 남아요 (기본 오늘).'}</span>
+            <span class="hint">${trade ? '그 건들은 이 날짜로 기록해요.' : '매매 기록에 이 날짜로 매수가 남아요 (기본 오늘).'}${trade ? '' : pasteFxText(paste.fx)}</span>
         </label>` : '';
     const applyText = checkedCount ? (trade ? `고른 ${checkedCount}종목 기록 담기` : `고른 ${checkedCount}${hasOther ? '개' : '종목'} 담기`) : '담을 종목을 골라 주세요';
     const foot = trade
         ? '건마다 실제 날짜로 매매 기록에 남고, 매도는 실현 손익도 계산해요. 이미 담긴 종목은 [기록 더하기](매매 기록에 없는 건만 지금 보유에 이어서) · [바꾸기](이 내역만으로 다시 계산) · [건너뛰기]. 미국 종목은 건마다 그날 유럽중앙은행 기준 환율을 매수 환율로 넣어요.'
-        : '새 종목은 담고, 이미 담긴 종목은 [바꾸기]를 고른 것만 수량·평단을 바꿔요 (매매 기록에 남아요). 미국 종목 매수 환율은 비워 두니 나중에 고치기에서 [그날 환율]로 넣으세요.'
+        : '새 종목은 담고, 이미 담긴 종목은 [바꾸기]를 고른 것만 수량·평단을 바꿔요 (매매 기록에 남아요). 미국 종목은 매수일을 과거로 고르면 그날 유럽중앙은행 기준 환율을 매수 환율로 넣고, 오늘이면 비워 둬요 (나중에 고치기에서 넣을 수 있어요).'
             + (hasOther ? ' "내 기타 투자"는 주식 외 자산(평가금액·원금)으로 담고, 같은 이름이 있으면 평가금액만 오늘 값으로 바꿔요.' : '');
     const note = paste.note ? `<p class="hint pf-paste-note${paste.warn ? ' is-warn' : ''}" role="status">${escapeHtml(paste.note)}</p>` : '';
     return `
@@ -72,7 +74,18 @@ export function pasteHtml(paste, { checkedCount, today, fx = 0, krw = false }) {
         </div>`;
 }
 
-function rowHtml(r, fx, krw) {
+/** 매수일 칸 아래: 그날 환율 안내 */
+function pasteFxText(p) {
+    if (!p) return '';
+    if (p.busy) return ' 미국 종목: 그날 환율을 받는 중…';
+    if (p.error) return ' <b class="is-warn">그날 환율을 받지 못했어요. 지금 담으면 매수 환율은 비워 둬요.</b>';
+    return ` 미국 종목 매수 환율: ${escapeHtml(fxDateLabel(p.fxDate))} ${wonPrecise(p.rate)}원 (유럽중앙은행 기준).`;
+}
+
+function rowHtml(r, baseFx, krw) {
+    const own = parseNumber(r.buyFx);   // 과거 매수일의 환율 (index.js usePasteFx)
+    const fx = own > 0 ? own : baseFx;
+    const rateName = own > 0 ? '산 날 환율' : '기준 환율';
     const s = r.stock;
     const us = s ? s.kind === 'us' : r.parsed?.cur === 'usd';   // 못 찾은 종목은 캡처 금액의 통화로
     const off = !s || r.act === 'same';
@@ -116,14 +129,14 @@ function rowHtml(r, fx, krw) {
                 </label>
                 ${us ? usdFieldHtml({
                     attr: `data-paste-avg="${r.id}"`, label: '평단가', usdText: r.avgText, krwText: r.avgTextKrw, krw, curKey: 'paste',
-                    rate: fx, rateName: '기준 환율', placeholder: '0',
+                    rate: fx, rateName, placeholder: '0',
                 }) : `
                 <label class="field">
                     <span class="field-label">평단가</span>
                     <span class="input-wrap"><input data-paste-avg="${r.id}" inputmode="decimal" autocomplete="off" placeholder="0" value="${escapeHtml(r.avgText)}"><span class="unit">원</span></span>
                 </label>`}
             </div>
-            ${us && avgVal > 0 && r.krwAvg ? `<p class="hint">원화 평단 ${wonPrecise(Math.round(r.krwAvg))}원 ÷ 기준 환율</p>` : ''}
+            ${us && avgVal > 0 && r.krwAvg ? `<p class="hint">원화 평단 ${wonPrecise(Math.round(r.krwAvg))}원 ÷ ${rateName}</p>` : ''}
             ${status}
             ${warns}${tip}
         </div>`;

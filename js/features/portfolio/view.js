@@ -1,6 +1,7 @@
 /**
  * portfolio/view.js — 포트폴리오 화면 조각 (HTML 글자만 만들어요. 이벤트는 index.js)
  *
+ *   recoverHtml .... 저장된 포트폴리오를 못 읽었을 때 복구 카드
  *   noticeHtml ..... "이 기기에 저장돼요" 안내
  *   formHtml ....... 담기·고치기 입력칸 (국내: 평단 원·수량 / 미국: 평단 $·수량·매수 환율)
  *   summaryHtml .... 요약 카드 (총 평가·매입·손익·수익률·오늘 변동, 주식 외 자산이 있으면 주식 / 주식 외로 나눠서)
@@ -63,6 +64,39 @@ export function noticeHtml(persistent) {
         ? `<p class="pf-notice">🔒 포트폴리오 데이터는 <b>이 기기의 브라우저에만 저장</b>돼요 (서버로 보내지 않아요).
             지우려면 <b>메뉴 → 기기 저장 데이터 삭제</b>(또는 브라우저의 사이트 데이터 삭제). 내려받은 백업 파일은 직접 지워 주세요.</p>`
         : `<p class="pf-notice is-warn">⚠ 이 브라우저가 저장을 막고 있어서(사생활 보호 모드 등) <b>창을 닫으면 사라져요.</b></p>`;
+}
+
+/**
+ * 저장된 포트폴리오를 못 읽었을 때의 복구 카드 (고를 때까지 다른 카드는 숨기고 저장도 멈춰요)
+ * @param {{ kind: 'broken' | 'newer', goodDay: string | null }} p - portfolio-store getProblem 결과
+ */
+export function recoverHtml(p) {
+    if (p.kind === 'newer') {
+        return `
+        <section class="card pf-recover" role="alert">
+            <h2 class="card-title">앱을 새로고침해 주세요</h2>
+            <p>더 새로운 버전의 앱에서 저장한 포트폴리오예요. 원본은 그대로 있고, 이 화면에서는 저장하지 않아요.</p>
+            <button type="button" class="save-btn" data-recover-reload>새로고침</button>
+            <button type="button" class="text-btn" data-recover-download>원본 내려받기</button>
+        </section>`;
+    }
+    const day = p.goodDay ? `${+p.goodDay.slice(5, 7)}월 ${+p.goodDay.slice(8, 10)}일` : '';
+    return `
+        <section class="card pf-recover" role="alert">
+            <h2 class="card-title">저장된 포트폴리오를 읽지 못했어요</h2>
+            <p>원본은 그대로 있어요. 아래에서 고를 때까지 아무것도 저장하지 않아요.${day ? '' : ' 이 기기에 보관한 정상본이 없어서, 백업 파일이 있으면 불러와 주세요.'}</p>
+            ${day ? `<button type="button" class="save-btn" data-recover-good>${day} 정상본으로 되돌리기</button>` : ''}
+            <div class="pf-form-btns">
+                <button type="button" class="ghost-btn" data-backup-load>백업 파일 불러오기</button>
+                <button type="button" class="ghost-btn" data-backup-paste>백업 붙여넣기</button>
+            </div>
+            <div class="pf-form-btns">
+                <button type="button" class="ghost-btn" data-recover-download>원본 내려받기</button>
+                <button type="button" class="ghost-btn" data-recover-new>새로 시작</button>
+            </div>
+            <input type="file" accept=".json,application/json" data-backup-file hidden>
+            <p class="pf-foot-note">어느 쪽을 골라도 읽지 못한 원본은 이 기기에 따로 보관해요 ([백업 · 옮기기]에서 내려받거나 지울 수 있어요).</p>
+        </section>`;
 }
 
 /** 기준 환율 줄 (미국 종목이 있을 때) */

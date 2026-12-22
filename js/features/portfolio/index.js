@@ -42,7 +42,7 @@ import { formatInput } from '../../core/number-input.js';
 import { morph } from '../../core/morph.js';
 import { showToast } from '../../core/toast.js';
 import { evaluate, sortRows, SORTS } from './calc.js';
-import { noticeHtml, fxLineHtml, formHtml, summaryHtml, chartHtml, listHtml, emptyHtml, undoHtml, withEulReul, signedShortKrw, shortKrw } from './view.js';
+import { noticeHtml, recoverHtml, fxLineHtml, formHtml, summaryHtml, chartHtml, listHtml, emptyHtml, undoHtml, withEulReul, signedShortKrw, shortKrw } from './view.js';
 import { SECTIONS, isFolded, foldedHtml, navHtml } from './fold.js';
 import { simulateSell } from './sell.js';
 import { sellHtml, settingText } from './sell-view.js';
@@ -52,9 +52,9 @@ import { etfTaxOf } from './etf-tax.js';
 import { won, wonPrecise } from '../../core/format.js';
 import { askConfirm, askText, showText } from '../../core/confirm-dialog.js';
 import { persistState, checkPersist, requestPersist } from '../../core/storage-guard.js';
-import { afterBuy, sellResult, today, realizedOf, replayTrades } from './trade.js';
-import { detailTabsHtml, buyFormHtml, sellFormHtml, logHtml, backupHtml } from './trade-view.js';
-import { downloadBackup, readBackup, readBackupText, copyBackup } from './backup.js';
+import { splitResult, splitFactor, toNow, afterBuy, sellResult, today, realizedOf, replayTrades } from './trade.js';
+import { detailTabsHtml, buyFormHtml, sellFormHtml, splitFormHtml, splitName, logHtml, backupHtml } from './trade-view.js';
+import { downloadBackup, downloadRaw, readBackup, readBackupText, copyBackup } from './backup.js';
 import { snapshotOf, inRange, whatIf, PERIODS, MODES, RANGES } from './history.js';
 import { historyHtml } from './history-view.js';
 import { loadPerf, perfFor, tickerOf, BENCH, loadBackfill } from './perf-data.js';
@@ -72,7 +72,7 @@ import { loadAssetQuotes } from './asset-quotes.js';
 
 const AUTO_REFRESH_MS = 30 * 1000;
 /** 매매 기록 종류 이름 */
-const SIDE_NAMES = { buy: '매수', sell: '매도', edit: '고침' };
+const sideName = (t) => (t.side === 'split' ? splitName(t) : { buy: '매수', sell: '매도', edit: '고침' }[t.side]);
 const UNDO_MS = 6000;
 
 /**
@@ -95,6 +95,9 @@ let famousLoading = false;
 const stockOf = (h) => (h.kind === 'us'
     ? { kind: 'us', code: h.code, name: h.name, en: h.en, exchange: h.exchange, type: h.type }
     : { kind: 'kr', code: h.code, name: h.name, market: h.market });
+
+/** 시각(ms) → 내 기기 날짜 'YYYY-MM-DD' */
+const dayOf = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
 /** 숫자 → 입력칸 글자 (쉼표, 소수 넷째 자리까지) */
 const textOf = (n) => (n > 0 ? n.toLocaleString('ko-KR', { maximumFractionDigits: 4 }) : '');
@@ -266,7 +269,7 @@ export default {
         let removed = null;           // 되돌리기용 { type: 'holding' | 'trade', item, index, text }
         let rebalApplied = null;      // 유명 포트폴리오 비율로 목표를 바꿨을 때 { name, before, beforePicks } (비중 맞추기 카드의 되돌리기 줄)
         let undoTimer = 0;
-        let detailMode = 'buy';       // 펼친 칸의 탭: 'buy' 추가 매수 · 'sell' 매도 기록 · 'edit' 고치기
+        let detailMode = 'buy';       // 펼친 칸의 탭: 'buy' 추가 매수 · 'sell' 매도 기록 · 'split' 분할·병합 · 'edit' 고치기
         let tradeValues = {};         // 추가 매수·매도 칸 글자 { date, price, qty, fx, fxAuto, fxNote }
         let tradeError = '';
         // 주식 외 자산 칸: assetOpen = 'new'(새로 담기) | 자산 id(펼쳐서 고치기) | null
@@ -292,23 +295,54 @@ export default {
          * 추가 매수·매도 칸 처음 값: 가격 = 현재가, 날짜 = 오늘, 미국 환율 = 기준 환율 (수량은 비워요)
          * fxAuto: 환율 칸을 직접 고치지 않았으면 날짜를 바꿀 때 그날 환율로 채워요 · fxNote: 환율 칸 아래 안내
          */
-        const freshTrade = (h) => ({ date: today(), price: textOf(priceNow(h)), qty: '', fx: h.kind === 'us' ? textOf(getFx()) : '', fxAuto: true, fxNote: '' });
+        const freshTrade = (h) => ({ date: today(), price: textOf(priceNow(h)), qty: '', fx: h.kind === 'us' ? textOf(getFx()) : '', fxAuto: true, fxNote: '', splitFrom: '1', splitTo: '', splitQty: '', splitAvg: '' });
 
-        /** 추가 매수·매도 칸 값 확인 → { price, qty, fx, date } 또는 { error } */
+        /**
+         * 추가 매수·매도 칸 값 확인 → { price, qty, fx, date, factor, now } 또는 { error }
+         * now: 지금 주식 수 기준 { price, qty, fx } — 분할·병합 전 날짜면 그때 가격·수량에 비율(factor)을 곱해 보유에 이어요
+         */
         function readTrade(h, mode) {
             const price = parseNumber(tradeValues.price);
             let qty = parseNumber(tradeValues.qty);
             const fxText = (tradeValues.fx ?? '').trim();
             const fx = fxText ? parseNumber(fxText) : getFx();
             if (!(price > 0)) return { error: `${mode === 'buy' ? '매수가' : '매도가'}를 넣어 주세요` };
-            if (mode === 'sell' && !(qty > 0)) qty = h.qty;   // 비우면 전량
+            const factor = splitFactor(store.getTrades(), h.kind, h.code, tradeValues.date || today());
+            const all = mode === 'sell' && !(qty > 0);   // 비우면 전량
+            if (all) qty = h.qty / factor;
             if (!(qty > 0)) return { error: '수량을 넣어 주세요' };
-            if (h.kind === 'kr' && !Number.isInteger(qty)) return { error: '국내 주식 수량은 정수로 넣어 주세요' };
-            if (mode === 'sell' && qty > h.qty + 1e-9) return { error: `보유 수량(${textOf(h.qty)}주)보다 많이 팔 수 없어요` };
+            if (h.kind === 'kr' && !all && !Number.isInteger(qty)) return { error: '국내 주식 수량은 정수로 넣어 주세요' };
+            if (mode === 'sell' && qty * factor > h.qty + 1e-6) return { error: `보유 수량(${textOf(h.qty / factor)}주)보다 많이 팔 수 없어요` };
             if (h.kind === 'us' && !(fx > 0)) return { error: '환율을 확인해 주세요' };
             if (!/^\d{4}-\d{2}-\d{2}$/.test(tradeValues.date ?? '')) return { error: '날짜를 넣어 주세요' };
             if (tradeValues.date > today()) return { error: '날짜는 오늘이나 그 전으로 골라 주세요' };
-            return { price, qty, fx: h.kind === 'us' ? fx : null, date: tradeValues.date };
+            const rec = { price, qty, fx: h.kind === 'us' ? fx : null };
+            return { ...rec, date: tradeValues.date, factor, now: toNow(rec, factor) };
+        }
+
+        /**
+         * 분할·병합 칸 값 확인 → { split, res, after, fixed } 또는 { error }
+         * res: 계산한 값 · after: 저장할 값 (직접 넣은 수량·평단이 있으면 그 값) · fixed: 직접 넣었거나 기록만으로 확실하지 않음
+         */
+        function readSplit(h) {
+            const from = parseNumber(tradeValues.splitFrom);
+            const to = parseNumber(tradeValues.splitTo);
+            if (!(from > 0) || !(to > 0)) return { error: '분할·병합 전과 후의 주식 수를 넣어 주세요' };
+            if (from === to) return { error: '전과 후의 주식 수가 같아요' };
+            const date = tradeValues.date ?? '';
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { error: '날짜를 넣어 주세요' };
+            if (date > today()) return { error: '날짜는 오늘이나 그 전으로 골라 주세요' };
+            if (store.getTrades().some(t => t.side === 'split' && t.kind === h.kind && t.code === h.code && t.date >= date)) {
+                return { error: '이 날짜나 그 뒤의 분할·병합 기록이 이미 있어요. 오래된 것부터 적어 주세요' };
+            }
+            const split = { date, from, to };
+            const res = splitResult(h, split, store.getTrades(), getFx());
+            const qty = parseNumber(tradeValues.splitQty);
+            const avg = parseNumber(tradeValues.splitAvg);
+            const after = { qty: qty > 0 ? qty : res.qty, avg: avg > 0 ? avg : res.avg, buyFx: res.buyFx };
+            if (h.kind === 'kr' && !Number.isInteger(after.qty)) return { error: '국내 주식 수량은 정수로 넣어 주세요', split, res, after };
+            if (!(after.qty > 0)) return { error: '남는 수량이 1주가 안 돼요. 증권사 화면의 수량을 넣어 주세요', split, res, after };
+            return { split, res, after, fixed: qty > 0 || avg > 0 || res.note === 'unsure' };
         }
 
         /** 펼친 칸의 탭과 입력칸 (view.js listHtml이 펼친 종목에 대해 불러요) */
@@ -319,16 +353,21 @@ export default {
             if (detailMode === 'edit') {
                 body = formHtml(h, editValues, { mode: 'edit', fx, error: editError, fxPending: fxLoading && !hasFx(), help: fxHelp.edit, cur: ui.cur })
                     + '<p class="pf-foot-note pf-edit-note">잘못 넣은 값을 바로잡을 때 써요. 실제로 사고판 건 [추가 매수]·[매도 기록]으로 남기세요. 고친 내용은 매매 기록에 "고침"으로 남아요.</p>';
+            } else if (detailMode === 'split') {
+                const v = readSplit(h);
+                // [저장]을 누르기 전에는 계산한 값이 있을 때만 (칸을 다 안 채웠다는 말은 저장할 때)
+                body = splitFormHtml(h, tradeValues, v.res ?? null, v.after ?? null, { error: tradeError || (v.error && tradeValues.splitTo && !v.error.endsWith('넣어 주세요') ? v.error : '') });
             } else {
                 const v = readTrade(h, detailMode);
+                const note = !v.error && v.factor !== 1 ? `그 뒤에 분할·병합이 있었어요. 그날 가격·수량을 넣으면 지금 기준(${textOf(v.now.qty)}주)으로 바꿔서 이어요.` : '';
                 const filled = !v.error && (detailMode === 'sell' || parseNumber(tradeValues.qty) > 0);
                 // 수량을 넣었는데 맞지 않으면(보유보다 많이 팖, 국내 소수 수량) [저장]을 누르기 전에 바로 알려줘요
                 const liveError = v.error && String(tradeValues.qty ?? '').trim() && !v.error.endsWith('넣어 주세요') ? v.error : '';
                 const error = tradeError || liveError;
                 if (detailMode === 'buy') {
-                    body = buyFormHtml(h, tradeValues, filled ? afterBuy(h, v, fx) : null, { error, fx, cur: ui.cur });
+                    body = buyFormHtml(h, tradeValues, filled ? afterBuy(h, v.now, fx) : null, { error, fx, cur: ui.cur, note });
                 } else {
-                    body = sellFormHtml(h, tradeValues, filled ? sellResult(h, v, store.getSettings(), etfOf, fx) : null, { error, fx, cur: ui.cur });
+                    body = sellFormHtml(h, tradeValues, filled ? sellResult(h, v.now, store.getSettings(), etfOf, fx) : null, { error, fx, cur: ui.cur, note });
                 }
             }
             return detailTabsHtml(detailMode) + body;
@@ -348,7 +387,7 @@ export default {
          * @param {'add' | 'edit' | 'buy' | 'sell'} kind
          */
         function curOf(kind) {
-            // 캡처 글자로 담기 미리 보기 줄의 미국 평단 (매수 환율은 비워 두니 기준 환율로 바꿔요)
+            // 캡처 글자로 담기 미리 보기 줄의 미국 평단 (과거 매수일이면 그날 환율 r.buyFx, 아니면 기준 환율로 바꿔요)
             if (kind?.startsWith('paste:')) {
                 const id = kind.slice(6);
                 return {
@@ -401,7 +440,7 @@ export default {
          * 거래 내역 줄(종목마다): { id, kind: 'trade', raw, stock, recs: [건], existing, act: 'add'|'skip'|'merge'|'replace', checked, result, warns, tips }
          *   건: { id, date, side, qty, amt, cur, price, unit(종목 통화 1주 가격), on(체크), dup(매매 기록에 이미 있음), order }
          */
-        const paste = { open: false, text: '', rows: [], note: '', warn: false, target: null, mode: 'hold', date: today() };
+        const paste = { open: false, text: '', rows: [], note: '', warn: false, target: null, mode: 'hold', date: today(), fx: null, busy: false };
         let pasteSeq = 0;
         const pasteRow = (id) => paste.rows.find(r => r.id === id);
         const sameStock = (a, b) => a && b && a.kind === b.kind && a.code === b.code;
@@ -427,6 +466,8 @@ export default {
             }
             const digits = stock?.kind === 'kr' ? 100 : 10000;
             r.avgText = avg > 0 ? textOf(Math.round(avg * digits) / digits) : '';
+            r.avgAuto = r.avgText;      // 원화 평단에서 계산한 글자 (고치지 않았으면 매수일 환율로 다시 계산해요)
+            r.buyFx = '';               // 과거 매수일의 환율 (usePasteFx)
             r.avgTextKrw = undefined;   // [$ ⇄ ₩] 원화 칸은 달러에서 다시
             r.qtyText = p.qty > 0 ? p.qty.toLocaleString('ko-KR', { maximumFractionDigits: 8 }) : '';   // 토스 소수 수량은 소수 여섯째 자리까지
             if (!(p.qty > 0) || !(avg > 0)) r.warns.push('수량·평단을 다 읽지 못했어요. 직접 넣어 주세요.');
@@ -446,6 +487,46 @@ export default {
             r.checked = !!stock && !dup && r.act === 'add' && p.qty > 0 && avg > 0;
         }
 
+        /** 매수일 환율이 필요한 줄: 새로 담는 미국 종목 (바꾸기는 보유 종목의 매수 환율을 그대로 둬요) */
+        const pasteFxRows = () => paste.rows.filter(r => !r.kind && r.stock?.kind === 'us' && !r.existing);
+
+        /** 매수일 환율을 줄에 적용: 원화에서 계산한 달러 평단은 그 환율로 다시 나눠요 (rate가 없으면 기준 환율) */
+        function usePasteFx(rate) {
+            for (const r of pasteFxRows()) {
+                r.buyFx = rate > 0 ? String(rate) : '';
+                if (r.krwAvg > 0 && r.avgText === r.avgAuto) {
+                    r.avgText = textOf(Math.round((r.krwAvg / (rate > 0 ? rate : getFx())) * 10000) / 10000);
+                    r.avgAuto = r.avgText;
+                    const real = view.querySelector(`[data-paste-row="${r.id}"] .pf-usd`);
+                    if (real) real.value = r.avgText;
+                }
+                syncKrw(`paste:${r.id}`);
+            }
+        }
+
+        /** 과거 매수일이면 그날 환율을 받아 둬요 (매수일을 바꿀 때 · 읽은 뒤 · 종목을 고른 뒤 · 담기 직전) */
+        async function loadPasteFx() {
+            const date = paste.date;
+            if (paste.mode !== 'hold' || date >= today() || fxDateError(date) || !pasteFxRows().length) {
+                if (paste.fx) { paste.fx = null; usePasteFx(null); draw(); }
+                return;
+            }
+            if (paste.fx?.date === date && paste.fx.rate) return usePasteFx(paste.fx.rate);
+            const job = paste.fx = { date, busy: true };
+            draw();
+            try {
+                const { rate, date: fxDate } = await fxOnDate(date);
+                Object.assign(job, { rate, fxDate, busy: false });
+            } catch (err) {
+                console.warn('[포트폴리오] 매수일 환율:', date, err);
+                Object.assign(job, { error: true, busy: false });
+            }
+            if (paste.fx !== job) return;   // 그동안 날짜를 또 바꿨어요
+            usePasteFx(job.rate);
+            draw();
+        }
+        let pasteFxTimer = 0;
+
         /** [읽기]: 붙인 글자 → 미리 보기 줄 */
         async function readPaste() {
             paste.text = view.querySelector('[data-paste-text]')?.value ?? paste.text;
@@ -455,7 +536,8 @@ export default {
             }
             Object.assign(paste, { note: '읽는 중…', warn: false });
             draw();
-            const [kr, us] = await Promise.allSettled([loadStockList('kr'), loadStockList('us')]);
+            // 원화 화면이면 기준 환율로 나누니까, 아직 처음 값(1,300원)이면 오늘 환율부터 받아요
+            const [kr, us] = await Promise.allSettled([loadStockList('kr'), loadStockList('us'), !hasFx() && isOnline() ? loadFx(true) : null]);
             const lists = { kr: kr.status === 'fulfilled' ? kr.value : null, us: us.status === 'fulfilled' ? us.value : null };
             // 줄을 새로 만들어요 (morph는 이미 친 칸의 글자를 바꾸지 못해서, 지난번 줄의 칸을 지워요)
             view.querySelector('.pf-paste-rows')?.remove();
@@ -493,6 +575,7 @@ export default {
             if (!lists.kr || !lists.us) notes.push('종목 목록을 다 받지 못해서 이름을 못 맞춘 종목이 있을 수 있어요.');
             Object.assign(paste, { note: notes.join(' '), warn: !res.rows.length && !nOther });
             draw();
+            loadPasteFx();
             fixOddQty();
         }
 
@@ -593,13 +676,23 @@ export default {
                 .sort((a, b) => (a.date || paste.date).localeCompare(b.date || paste.date) || a.order - b.order);
         }
 
+        /** 그 날짜 거래를 지금 주식 수로 바꾸는 배수 (분할·병합 기록이 없으면 1) */
+        const factorOf = (s, date) => (s ? splitFactor(store.getTrades(), s.kind, s.code, date) : 1);
+        /** 국내는 1주 미만을 빼요 (병합하면 돈으로 받아요) */
+        const wholeOf = (s, qty) => (s?.kind === 'kr' ? Math.floor(qty + 1e-6) : qty);
+
         /** 거래 내역 줄 계산: 기록 더하기는 지금 보유에 이어서, 새로 담기·바꾸기는 0주에서 날짜순으로 */
         function calcTrade(r) {
             const s = r.stock;
             r.warns = [];
             r.tips = [];
             const base = r.act === 'merge' && r.existing ? r.existing : { kind: s?.kind ?? 'kr', qty: 0, avg: 0, buyFx: null };
-            r.result = replayTrades(base, activeRecs(r).map(x => ({ side: x.side, qty: x.qty, price: x.unit })), getFx());
+            const recs = activeRecs(r).map(x => ({ x, f: factorOf(s, x.date || paste.date) }));
+            r.result = replayTrades(base, recs.map(({ x, f }) => ({ side: x.side, ...toNow({ qty: x.qty, price: x.unit }, f) })), getFx());
+            if (recs.some(({ f }) => f !== 1)) {
+                r.result.qty = wholeOf(s, r.result.qty);
+                r.tips.push('분할·병합 전 거래는 적어 둔 비율로 지금 주식 수에 맞춰 계산해요.');
+            }
             if (r.result.short > 0) r.warns.push(`가진 수량보다 ${textOf(r.result.short)}주 더 판 기록이 있어요. 앞선 매수 기록이 빠진 것 같아요 (그 매도는 가진 만큼만 계산해요).`);
             if (s?.kind === 'us' && r.recs.some(x => x.cur === 'krw')) r.warns.push(`원화 금액이라 기준 환율 ${wonPrecise(getFx())}원으로 달러 가격을 계산했어요. 달러 금액이 보이는 화면이 정확해요.`);
             if (s?.kind === 'kr' && r.recs.some(x => x.cur === 'usd')) r.warns.push('달러 금액을 기준 환율로 원화로 바꿨어요. 가격을 확인해 주세요.');
@@ -647,22 +740,27 @@ export default {
                 const us = s.kind === 'us';
                 const ex = store.findHolding(s.kind, s.code);
                 let h = r.act === 'merge' && ex ? { ...ex } : { ...stockOf(s), qty: 0, avg: 0, buyFx: null };
+                let converted = false;
                 for (const x of activeRecs(r)) {
                     const date = x.date || paste.date;
                     const fx = us ? (fxOf.get(date) ?? getFx()) : undefined;
                     const base = { date, kind: s.kind, code: s.code, name: s.name, price: x.unit, qty: x.qty, ...(us ? { fx } : {}) };
+                    // 기록은 그날 가격·수량 그대로, 보유 계산은 지금 주식 수로
+                    const f = factorOf(s, date);
+                    const now = { ...toNow({ price: x.unit, qty: x.qty }, f), fx };
+                    if (f !== 1) converted = true;
                     // 바꾸기·새로 담기에서도 매매 기록에 이미 있는 건은 기록을 또 남기지 않아요 (계산에는 넣어요)
                     if (x.side === 'buy') {
-                        h = { ...h, ...afterBuy(h, { price: x.unit, qty: x.qty, fx }, getFx()) };
+                        h = { ...h, ...afterBuy(h, now, getFx()) };
                         if (!x.dup) { store.addTrade({ ...base, side: 'buy' }); count++; }
                     } else {
                         if (!(h.qty > 0)) continue;
-                        const res = sellResult(h, { price: x.unit, qty: x.qty, fx }, settings, etfOf, getFx());
-                        if (!x.dup) { store.addTrade({ ...base, side: 'sell', qty: res.qty, realized: res.realized, fee: res.fee, tax: res.tax, avg: h.avg }); count++; }
+                        const res = sellResult(h, now, settings, etfOf, getFx());
+                        if (!x.dup) { store.addTrade({ ...base, side: 'sell', qty: res.qty / f, realized: res.realized, fee: res.fee, tax: res.tax, avg: h.avg * f }); count++; }
                         h = res.rest > 0 ? { ...h, qty: res.rest } : { ...h, qty: 0, avg: 0, buyFx: null };
                     }
                 }
-                const after = { qty: h.qty, avg: h.avg, buyFx: us ? h.buyFx ?? null : null };
+                const after = { qty: converted ? wholeOf(s, h.qty) : h.qty, avg: h.avg, buyFx: us ? h.buyFx ?? null : null };
                 if (ex) {
                     if (r.act === 'replace') {
                         store.addTrade({ date: today(), side: 'edit', kind: ex.kind, code: ex.code, name: ex.name, price: after.avg, qty: after.qty,
@@ -680,6 +778,8 @@ export default {
 
         /** 자산 추이 과거 채우기 상태 { status: 'loading' | 'ok' | 'error', note } */
         let fill = {};
+        /** 채우는 중에 매매 기록이 바뀌었으면(분할 저장·되돌리기) 끝난 뒤 한 번 더 */
+        let refill = false;
 
         /**
          * 거래 내역으로 자산 추이 채우기 (추정 기록)
@@ -690,7 +790,8 @@ export default {
          * @param {boolean} quiet - 하루 한 번 이어 받기 (알림·기간 바꾸기 없이)
          */
         async function fillHistory(auto = false, quiet = false) {
-            if (fill.status === 'loading') return;
+            if (fill.status === 'loading') { refill = true; return; }
+            refill = false;
             const g = store.dataGen();
             /** 기다리는 동안 화면을 떠났거나 데이터가 바뀌었으면(기기 저장 데이터 삭제·백업 불러오기) 저장하지 않고 그만둬요 */
             const gone = () => !view.isConnected || g !== store.dataGen();
@@ -715,7 +816,7 @@ export default {
                 let daily = new Map(), failed = [];
                 if (relay) {
                     const far = anchorDates(today()).at(-1)[1];
-                    const list = [...stocks.values()].map(s => ({ s: { kind: s.kind, code: s.code, exchange: s.exchange, name: s.name }, from: s.recs[0].date < far ? far : s.recs[0].date }));
+                    const list = [...stocks.values()].map(s => ({ s: { kind: s.kind, code: s.code, exchange: s.exchange, name: s.name, split: s.splits.at(-1)?.date }, from: s.recs[0].date < far ? far : s.recs[0].date }));
                     ({ series: daily, failed } = await ensureMany(list, today(), (n, total) => {
                         fill = { status: 'loading', note: `날짜별 시세 받는 중 (${n}/${total}종목)` };
                         draw();
@@ -745,11 +846,13 @@ export default {
                 fill = { status: 'error', note: `과거 시세를 받지 못했어요 (${err?.message ?? err}). 잠시 뒤 다시 눌러 주세요.` };
             }
             draw();
+            if (refill) fillHistory(true, true);
         }
 
         /** 담은 뒤: 붙인 글자는 지워요 (계좌 내용이 이 화면에 남지 않게) */
         function closePaste() {
-            Object.assign(paste, { open: false, text: '', rows: [], note: '', warn: false, target: null, mode: 'hold', date: today() });
+            Object.assign(paste, { open: false, text: '', rows: [], note: '', warn: false, target: null, mode: 'hold', date: today(), fx: null });
+            clearTimeout(pasteFxTimer);
             slot('paste').__html = '';
             addOpen = false;
             if (folded('list')) store.setFold('list', false);
@@ -759,7 +862,8 @@ export default {
         }
 
         /** [N종목 담기]: 새 종목은 담고, [바꾸기]를 고른 종목은 수량·평단을 바꿔요 (거래 내역이면 applyTrades) */
-        function applyPaste() {
+        async function applyPaste() {
+            if (paste.busy) return;
             if (paste.mode === 'trade') return applyTrades();
             // 주식 외 자산 줄 ("내 기타 투자") 값 확인
             const otherVals = [];
@@ -780,6 +884,19 @@ export default {
                 Object.assign(paste, { note: '매수일을 오늘이나 그 전 날짜로 넣어 주세요.', warn: true });
                 return draw();
             }
+            // 과거 매수일로 담는 미국 종목: 그날 환율을 받은 뒤에 담아요
+            const past = paste.date < today();
+            if (past && pasteFxRows().some(r => r.checked)) {
+                clearTimeout(pasteFxTimer);
+                const g = store.dataGen();
+                paste.busy = true;
+                try { await loadPasteFx(); } finally { paste.busy = false; }
+                if (!view.isConnected) return;
+                if (g !== store.dataGen()) {
+                    Object.assign(paste, { note: '담는 동안 포트폴리오가 바뀌어서(기기 저장 데이터 삭제·백업 불러오기) 담지 않았어요. 다시 눌러 주세요.', warn: true });
+                    return draw();
+                }
+            }
             const todo = paste.rows.filter(r => r.checked && r.stock);
             const vals = [];
             for (const r of todo) {
@@ -799,6 +916,7 @@ export default {
             }
             let added = 0;
             let replaced = 0;
+            let noFx = 0;
             for (const [r, qty, avg] of vals) {
                 const s = r.stock;
                 const h = store.findHolding(s.kind, s.code);
@@ -812,9 +930,13 @@ export default {
                     store.updateHolding(h.id, { avg, qty });
                     replaced++;
                 } else {
-                    store.addHolding({ ...stockOf(s), qty, avg, buyFx: null });
+                    // 과거 매수일이면 보유 종목과 기록 모두 그날 환율. 못 받았으면 비워 둬요 (자산 추이는 그날 환율을 다시 찾아 계산해요)
+                    const us = s.kind === 'us';
+                    const fx = us && past ? parseNumber(r.buyFx) || null : null;
+                    if (us && past && !fx) noFx++;
+                    store.addHolding({ ...stockOf(s), qty, avg, buyFx: fx });
                     store.addTrade({ date: paste.date, side: 'buy', kind: s.kind, code: s.code, name: s.name, price: avg, qty,
-                        ...(s.kind === 'us' ? { fx: getFx() } : {}) });
+                        ...(!us ? {} : past ? (fx ? { fx } : {}) : hasFx() ? { fx: getFx() } : {}) });
                     added++;
                 }
             }
@@ -833,8 +955,8 @@ export default {
             const done = [added ? `${added}종목을 담았어요` : '', replaced ? `${replaced}종목을 바꿨어요` : '',
                 assetAdded ? `주식 외 ${assetAdded}개를 담았어요` : '', assetReplaced ? `주식 외 ${assetReplaced}개를 바꿨어요` : ''].filter(Boolean).join(' · ');
             const pastBuy = added && paste.date < today();   // closePaste가 날짜 칸을 오늘로 되돌리기 전에
-            showToast(done || '바뀐 종목이 없어요');
             closePaste();
+            showToast(noFx ? `${done} · 매수 환율은 못 받아서 비워 뒀어요` : done || '바뀐 종목이 없어요');
             if (otherVals.length) recordToday();
             if (pastBuy && isOnline()) fillHistory(true);   // 과거 매수일로 담았으면 그날부터 자산 추이도
         }
@@ -883,6 +1005,13 @@ export default {
 
         const draw = () => {
             if (!view.isConnected) return;
+            // 저장된 데이터를 못 읽었으면 복구 카드만 보여줘요 (고를 때까지 저장하지 않아요)
+            const problem = store.getProblem();
+            view.querySelector('.pf-grid').hidden = !!problem;
+            if (problem) {
+                ['nav', 'notice', 'undo'].forEach(n => morph(slot(n), ''));
+                return morph(slot('warn'), recoverHtml(problem));
+            }
             const holdings = store.getHoldings();
             const assets = store.getAssets();
             if (openId && !holdings.some(h => h.id === openId)) openId = null;
@@ -982,7 +1111,7 @@ export default {
             drawHistory();
             drawDividend();
             drawLog();
-            put('backup', () => backupHtml({ holdings: holdings.length, assets: assets.length, trades: store.getTrades().length, keep: persistState() }), () => {
+            put('backup', () => backupHtml({ holdings: holdings.length, assets: assets.length, trades: store.getTrades().length, keep: persistState(), broken: store.getBroken() != null }), () => {
                 const last = store.getBackups().at(-1);
                 if (!last) return '아직 백업하지 않았어요';
                 const d = new Date(last.at);
@@ -1122,7 +1251,7 @@ export default {
             const sum = realizedOf(all, ui.logYear);
             const usYear = realizedOf(all, thisYear).us + s.realizedUs;
             put('log', () => logHtml(list, {
-                year: ui.logYear, code: ui.logCode, years, codes, sum, total: all.length,
+                year: ui.logYear, code: ui.logCode, years, codes, sum, total: all.length, fxFix: { ...fxFix, list: fxSuspects() },
                 manual: s.realizedUs,
                 usTax: Math.max(0, usYear - s.usDeduction) * (s.usTax / 100),
             }), () => {
@@ -1311,6 +1440,7 @@ export default {
                 paste.target = null;
                 store.setAlias(normalize(target.raw), stock);
                 setPasteStock(target, stock);
+                loadPasteFx();
                 searchBox.clear();
                 // 이미 친 칸은 다시 그려도 글자가 안 바뀌어서 직접 넣어요
                 const row = view.querySelector(`[data-paste-row="${target.id}"]`);
@@ -1456,7 +1586,7 @@ export default {
         function tradeDateChanged() {
             clearTimeout(tradeFxTimer);
             const h = store.getHoldings().find(x => x.id === openId);
-            if (!h || h.kind !== 'us' || !tradeValues.fxAuto) return;
+            if (!h || h.kind !== 'us' || detailMode === 'split' || !tradeValues.fxAuto) return;
             const date = tradeValues.date;
             if (fxDateError(date)) return;
             // 날짜 칸은 연도를 칠 때마다 바뀌어서 잠깐 기다렸다 받아요
@@ -1487,24 +1617,44 @@ export default {
             slot('list').__html = '';   // 같은 HTML이어도 morph가 건너뛰지 않고 다시 맞추게
         }
 
+        /** 분할·병합 저장: 기록 + 보유 수량·평단 + 그사이 잘못 남은 자산 추이 표시 → 과거 다시 채우기 */
+        function saveSplit(h) {
+            const v = readSplit(h);
+            if (v.error) {
+                tradeError = v.error;
+                return draw();
+            }
+            const before = { avg: h.avg, qty: h.qty, buyFx: h.buyFx ?? null };
+            const t = store.addTrade({ ...v.split, side: 'split', kind: h.kind, code: h.code, name: h.name, price: v.after.avg, qty: v.after.qty,
+                before, after: v.after, ...(v.fixed ? { fixed: true } : {}) });
+            store.updateHolding(h.id, v.after);
+            // 분할한 날부터 오늘(이미 [고치기]로 바꿨으면 고친 날) 전까지는 옛 수량 × 바뀐 가격으로 남았어요
+            const days = store.markEstimated(v.split.date, v.res.doneOn ?? today());
+            openId = null;
+            setUndo({ type: 'split', id: t.id, holdingId: h.id, before, days, text: `${h.name} ${splitName(t)}을 저장했어요 · ${textOf(v.after.qty)}주` });
+            recordToday();
+            if (isOnline()) fillHistory(true, true);
+        }
+
         /** 추가 매수·매도 기록 저장 */
         function saveTrade(mode) {
             const h = store.getHoldings().find(x => x.id === openId);
             if (!h) return;
+            if (mode === 'split') return saveSplit(h);
             const v = readTrade(h, mode);
             if (v.error) {
                 tradeError = v.error;
                 return draw();
             }
-            const base = { date: v.date, kind: h.kind, code: h.code, name: h.name, price: v.price, qty: v.qty, ...(v.fx ? { fx: v.fx } : {}) };
+            const base = { date: v.date, kind: h.kind, code: h.code, name: h.name, price: v.price, qty: v.qty, ...(v.fx ? { fx: v.fx } : {}) };   // 기록은 그날 가격·수량 그대로
             if (mode === 'buy') {
-                const next = afterBuy(h, v, getFx());
+                const next = afterBuy(h, v.now, getFx());
                 store.addTrade({ ...base, side: 'buy' });
                 store.updateHolding(h.id, next);
                 showToast(`추가 매수를 저장했어요 · 평단 ${h.kind === 'us' ? `$${textOf(Math.round(next.avg * 100) / 100)}` : `${textOf(Math.round(next.avg * 100) / 100)}원`}`);
             } else {
-                const res = sellResult(h, v, store.getSettings(), etfOf, getFx());
-                store.addTrade({ ...base, side: 'sell', qty: res.qty, realized: res.realized, fee: res.fee, tax: res.tax, avg: h.avg });
+                const res = sellResult(h, v.now, store.getSettings(), etfOf, getFx());
+                store.addTrade({ ...base, side: 'sell', qty: res.qty / v.factor, realized: res.realized, fee: res.fee, tax: res.tax, avg: h.avg * v.factor });
                 if (res.rest > 0) {
                     store.updateHolding(h.id, { qty: res.rest });
                     showToast(`매도를 기록했어요 · 남은 ${textOf(res.rest)}주`);
@@ -1525,19 +1675,78 @@ export default {
             draw();
         }
 
+        /** 복구 카드 [새로 시작] */
+        async function startNew() {
+            const yes = await askConfirm({
+                title: '빈 포트폴리오로 시작할까요?',
+                message: '읽지 못한 원본은 이 기기에 따로 보관해요. [백업 · 옮기기]에서 내려받거나 지울 수 있어요.',
+                ok: '새로 시작',
+                danger: true,
+            });
+            if (yes && !store.startNew()) showToast('원본을 보관할 자리가 없어요. 원본을 먼저 내려받아 주세요');
+        }
+
+        /** 보관한 못 읽은 원본 지우기 */
+        async function clearBroken() {
+            const yes = await askConfirm({ title: '보관한 원본을 지울까요?', message: '읽지 못한 원본이에요. 지우면 되돌릴 수 없어요.', ok: '지우기', danger: true });
+            if (yes) store.clearBroken();
+        }
+
+        /* ---------- 과거 매수일로 담은 미국 종목의 환율 바로잡기 ---------- */
+
+        /** 산 날 환율 { rates: 날짜 → 환율, busy, error } */
+        let fxFix = { rates: null, busy: false, error: '' };
+
+        /**
+         * 예전에 캡처 글자를 과거 매수일로 담은 기록: 환율이 산 날이 아니라 담은 날 기준 환율이에요.
+         * 담은 순간 함께 생긴 보유 종목이고, 매수 환율이 비어 있고, 매수 기록이 그것 하나뿐일 때만 (직접 넣은 환율은 건드리지 않게).
+         */
+        const fxSuspects = () => {
+            const trades = store.getTrades();
+            return trades.filter(t => {
+                if (t.kind !== 'us' || t.side !== 'buy' || !(t.fx > 0) || t.fxOk || !t.at || !(t.date < dayOf(t.at))) return false;
+                const h = store.findHolding('us', t.code);
+                return h && !(h.buyFx > 0) && Math.abs((h.addedAt ?? 0) - t.at) < 5000
+                    && trades.filter(x => x.kind === 'us' && x.code === t.code && x.side === 'buy').length === 1;
+            });
+        };
+
+        async function loadFxFix() {
+            if (fxFix.busy) return;
+            fxFix = { rates: null, busy: true, error: '' };
+            draw();
+            const rates = new Map();
+            await Promise.all([...new Set(fxSuspects().map(t => t.date))].map(async (d) => {
+                try { rates.set(d, (await fxOnDate(d)).rate); } catch (err) { console.warn('[포트폴리오] 산 날 환율:', d, err); }
+            }));
+            fxFix = rates.size ? { rates, busy: false, error: '' } : { rates: null, busy: false, error: '환율을 받지 못했어요. 잠시 뒤 다시 눌러 주세요.' };
+            draw();
+        }
+
+        function applyFxFix(id) {
+            const t = fxSuspects().find(x => x.id === id);
+            const rate = t && fxFix.rates?.get(t.date);
+            if (!rate) return;
+            store.updateTrade(id, { fx: rate, fxOk: true });
+            store.updateHolding(store.findHolding('us', t.code).id, { buyFx: rate });
+            showToast(`${t.name} 매수 환율을 ${wonPrecise(rate)}원으로 고쳤어요`);
+            recordToday();
+            if (isOnline()) fillHistory(true, true);
+        }
+
         /** 기록 지우기 (보유 종목은 그대로) */
         async function deleteTrade(id) {
             const t = store.getTrades().find(x => x.id === id);
             if (!t) return;
             const yes = await askConfirm({
                 title: '이 기록을 지울까요?',
-                message: `${t.date} ${t.name} ${SIDE_NAMES[t.side]} 기록이에요.\n기록만 지워요. 보유 수량·평단은 그대로예요.`,
+                message: `${t.date} ${t.name} ${sideName(t)} 기록이에요.\n기록만 지워요. 보유 수량·평단은 그대로예요.${t.side === 'split' ? '\n과거 자산 추이는 다음에 채울 때 분할 없이 계산해요.' : ''}`,
                 ok: '지우기',
                 danger: true,
             });
             if (!yes) return;
             const r = store.removeTrade(id);
-            if (r) setUndo({ type: 'trade', ...r, text: `${t.name} ${SIDE_NAMES[t.side]} 기록을 지웠어요` });
+            if (r) setUndo({ type: 'trade', ...r, text: `${t.name} ${sideName(t)} 기록을 지웠어요` });
         }
 
         /** 유명 포트폴리오 목록 받기 (비중 맞추기 카드의 [유명 포트폴리오 비율로]용, 한 번만) */
@@ -1630,12 +1839,12 @@ export default {
             const when = b.savedAt ? new Date(b.savedAt).toLocaleString('ko-KR') : '알 수 없음';
             const yes = await askConfirm({
                 title: '백업으로 바꿀까요?',
-                message: `지금: ${store.getHoldings().length}종목${store.getAssets().length ? ` · 주식 외 ${store.getAssets().length}개` : ''} · 기록 ${store.getTrades().length}개\n백업: ${b.holdings}종목${b.assets ? ` · 주식 외 ${b.assets}개` : ''} · 기록 ${b.trades}개 (${when} 저장)\n지금 포트폴리오는 백업 내용으로 통째로 바뀌어요.`,
+                message: `지금: ${store.getProblem() ? '읽지 못한 데이터 (따로 보관해요)' : `${store.getHoldings().length}종목${store.getAssets().length ? ` · 주식 외 ${store.getAssets().length}개` : ''} · 기록 ${store.getTrades().length}개`}\n백업: ${b.holdings}종목${b.assets ? ` · 주식 외 ${b.assets}개` : ''} · 기록 ${b.trades}개 (${when} 저장)\n지금 포트폴리오는 백업 내용으로 통째로 바뀌어요.`,
                 ok: '바꾸기',
                 danger: true,
             });
             if (!yes) return;
-            store.replaceAll(b.data);
+            if (!store.replaceAll(b.data)) return showToast('읽지 못한 원본을 보관할 자리가 없어요. 원본을 먼저 내려받아 주세요');
             requestPersist().then(draw);   // 불러온 데이터도 오래 보관 요청 (불러오기도 사용자가 누른 동작)
             openId = null;
             picked = null;
@@ -1754,6 +1963,8 @@ export default {
             if (t.matches('[data-paste-date]')) {
                 paste.date = t.value;
                 paste.rows.filter(r => r.kind === 'trade').forEach(calcTrade);   // 날짜 없는 건의 순서가 바뀔 수 있어요
+                clearTimeout(pasteFxTimer);
+                pasteFxTimer = setTimeout(loadPasteFx, 400);   // 날짜 칸은 연도를 칠 때마다 바뀌어요
                 return;
             }
             // "내 기타 투자" 줄: 종류·이름·평가금액·원금
@@ -2181,6 +2392,26 @@ export default {
                 downloadBackup();
                 return showToast('백업 파일을 저장했어요');
             }
+            // 저장된 데이터를 못 읽었을 때 (복구 카드) · 보관한 원본 (백업 카드)
+            if (t('[data-recover-reload]')) return location.reload();
+            if (t('[data-recover-download]')) {
+                downloadRaw(store.getProblem()?.raw ?? store.getBroken() ?? '');
+                return showToast('원본을 내려받았어요. 필요 없으면 직접 지워 주세요');
+            }
+            if (t('[data-recover-good]')) {
+                if (!store.restoreGood()) return showToast('되돌리지 못했어요. 원본을 먼저 내려받아 주세요');
+                showToast('정상본으로 되돌렸어요');
+                autoFx();
+                return load();
+            }
+            if (t('[data-recover-new]')) return startNew();
+            if (t('[data-broken-clear]')) return clearBroken();
+            // 과거 매수일로 담은 미국 종목의 환율 바로잡기
+            if (t('[data-fxfix-load]')) return loadFxFix();
+            const fxOk = t('[data-fxfix-ok]');
+            if (fxOk) return applyFxFix(fxOk.dataset.fxfixOk);
+            const fxKeep = t('[data-fxfix-keep]');
+            if (fxKeep) return store.updateTrade(fxKeep.dataset.fxfixKeep, { fxOk: true });
             if (t('[data-backup-load]')) return view.querySelector('[data-backup-file]').click();
             if (t('[data-backup-paste]')) return pasteBackup();
             if (t('[data-keep-request]')) {
@@ -2195,7 +2426,13 @@ export default {
                     : showText({ title: '백업 복사', message: '자동으로 복사하지 못했어요. 아래 글자를 모두 골라 직접 복사해 주세요.', text, onCopy: () => store.recordBackup('', 'copy') })));
             }
             if (t('[data-undo]')) {
-                if (removed?.type === 'trade') store.restoreTrade(removed);
+                if (removed?.type === 'split') {
+                    store.removeTrade(removed.id);
+                    store.updateHolding(removed.holdingId, removed.before);
+                    store.restoreHistory(removed.days);
+                    recordToday();
+                    if (isOnline()) fillHistory(true, true);
+                } else if (removed?.type === 'trade') store.restoreTrade(removed);
                 else if (removed?.type === 'asset') store.restoreAsset(removed);
                 else if (removed) store.restoreHolding(removed);
                 removed = null;

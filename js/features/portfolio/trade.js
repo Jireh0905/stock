@@ -82,6 +82,65 @@ export function replayTrades(start, recs, baseFx) {
     return { qty: h.qty, avg: h.avg, buyFx: h.buyFx ?? null, short: tidy(short) };
 }
 
+/* ---------- 액면분할·병합 ---------- */
+
+/**
+ * 그 날짜의 거래를 지금 주식 수로 바꾸는 배수: 그 뒤에 있은 분할·병합 비율의 곱 (없으면 1)
+ *   수량 × 배수, 가격 ÷ 배수 → 지금 기준. 분할 당일 거래는 이미 바뀐 가격이라 그대로예요.
+ */
+export const splitFactor = (trades, kind, code, date) => trades
+    .filter(t => t.side === 'split' && t.kind === kind && t.code === code && t.date > date)
+    .reduce((n, t) => n * (t.to / t.from), 1);
+
+/** 거래 한 건을 지금 주식 수 기준으로 */
+export const toNow = (rec, factor) => (factor === 1 ? rec : { ...rec, qty: tidy(rec.qty * factor), price: rec.price / factor });
+
+/**
+ * 분할·병합 뒤 보유 값. 분할한 날 뒤에 이미 적은 매수·매도는 바뀐 주식 수라서, 그걸 되돌린 수량만 바꾼 다음 다시 이어요.
+ * @param {object} h - 보유 종목
+ * @param {{ date: string, from: number, to: number }} split - from주 → to주
+ * @param {Array} trades - 이 종목의 매매 기록 (전체를 줘도 돼요)
+ * @param {number} baseFx - 기준 환율
+ * @returns {{ qty: number, avg: number, buyFx: number | null, note: '' | 'done' | 'unsure' | 'rest', doneOn?: string }}
+ *   done: 이미 [고치기]로 반영됨 (doneOn = 고친 날) · unsure: 기록만으로는 확실하지 않음 · rest: 국내 1주 미만을 뺌
+ */
+export function splitResult(h, split, trades, baseFx) {
+    const f = split.to / split.from;
+    const near = (a, b) => Math.abs(a - b) <= Math.abs(b) * 0.005;
+    const later = trades
+        .filter(t => t.kind === h.kind && t.code === h.code && t.date >= split.date && t.side !== 'split')
+        .sort((a, b) => a.date.localeCompare(b.date) || (a.at ?? 0) - (b.at ?? 0));
+    const done = later.find(t => t.side === 'edit' && t.before && t.after && near(t.after.qty / t.before.qty, f) && near(t.before.avg / t.after.avg, f));
+    const now = { qty: h.qty, avg: h.avg, buyFx: h.buyFx ?? null };
+    if (done) return { ...now, note: 'done', doneOn: done.date };
+
+    /** 통째로 바꾸기 (국내는 1주 미만을 빼요) */
+    const convert = (x) => {
+        const raw = tidy(x.qty * f);
+        const qty = h.kind === 'kr' ? Math.floor(raw + 1e-6) : raw;
+        return { ...x, qty, avg: x.avg / f, rest: raw - qty > 1e-6 };
+    };
+    // 뒤에 적은 거래를 최근 것부터 되돌려요 (매수: 원가에서 빼기, 매도: 수량 더하기)
+    let x = { kind: h.kind, ...now };
+    let sure = !later.some(t => t.side === 'edit');
+    for (const t of sure ? [...later].reverse() : []) {
+        if (t.side === 'sell') { x = { ...x, qty: tidy(x.qty + t.qty), avg: x.avg }; continue; }
+        const qty = tidy(x.qty - t.qty);
+        const cost = x.avg * x.qty - t.price * t.qty;
+        if (!(qty > 0) || !(cost > 0)) { sure = false; break; }
+        const won = x.avg * x.qty * (x.buyFx > 0 ? x.buyFx : baseFx) - t.price * t.qty * (t.fx > 0 ? t.fx : baseFx);
+        x = { ...x, qty, avg: cost / qty, buyFx: x.buyFx > 0 && won > 0 ? won / cost : x.buyFx };
+    }
+    if (!sure) {
+        const c = convert(now);
+        return { qty: c.qty, avg: c.avg, buyFx: now.buyFx, note: 'unsure' };
+    }
+    const c = convert(x);
+    const r = replayTrades({ kind: h.kind, qty: c.qty, avg: c.avg, buyFx: c.buyFx }, later, baseFx);
+    if (!(r.qty > 0)) return { ...convert(now), buyFx: now.buyFx, note: 'unsure' };
+    return { qty: r.qty, avg: r.avg, buyFx: later.length ? r.buyFx : now.buyFx, note: c.rest ? 'rest' : '' };
+}
+
 /** 오늘 날짜 'YYYY-MM-DD' (내 기기 시간) */
 export function today() {
     const d = new Date();

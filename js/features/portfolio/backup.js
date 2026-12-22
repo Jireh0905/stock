@@ -32,15 +32,24 @@ export function backupText(pretty = true) {
 /** 백업 파일을 내려받게 해요 (휴대폰은 "파일에 저장"·공유가 떠요). 만든 파일 이름을 이 기기에 적어 둬요 */
 export function downloadBackup() {
     const name = backupName();
-    const blob = new Blob([backupText(true)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
+    download(name, backupText(true), 'application/json');
+    recordBackup(name, 'file');
+    return name;
+}
+
+/** 글자를 파일로 내려받기 */
+function download(name, text, type) {
+    const url = URL.createObjectURL(new Blob([text], { type }));
     const a = Object.assign(document.createElement('a'), { href: url, download: name });
     document.body.append(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
-    recordBackup(name, 'file');
-    return name;
+}
+
+/** 읽지 못한 원본을 글자 그대로 내려받아요 (불러오기용 백업이 아니라 직접 살펴보거나 맡기려고) */
+export function downloadRaw(text) {
+    download(`jireh-portfolio-원본-${backupName().slice(APP.length + 1, -5)}.txt`, text, 'text/plain');
 }
 
 /**
@@ -131,12 +140,13 @@ const validFix = (x) => x == null || (isObj(x) && isNum(x.avg) && isNum(x.qty) &
 
 /** 매매 기록 한 개가 맞는 모양인지 (실현 손익 같은 숫자 칸이 글자면 합계가 이어 붙여져서 거절해요) */
 function validTrade(t) {
-    return isObj(t) && isId(t.id) && oneOf(t.side, ['buy', 'sell', 'edit']) && (t.kind === 'kr' || t.kind === 'us')
+    return isObj(t) && isId(t.id) && oneOf(t.side, ['buy', 'sell', 'edit', 'split']) && (t.kind === 'kr' || t.kind === 'us')
         && isCode(t.code) && isStr(t.name) && isDay(t.date)
         && isNum(t.price) && t.price >= 0 && isNum(t.qty) && t.qty >= 0
         && (t.fx == null || (isNum(t.fx) && t.fx > 0))
         && ['realized', 'fee', 'tax', 'avg', 'at'].every(k => optNum(t[k]))
-        && validFix(t.before) && validFix(t.after);
+        && validFix(t.before) && validFix(t.after)
+        && (t.side !== 'split' || (isNum(t.from) && t.from > 0 && isNum(t.to) && t.to > 0));
 }
 
 /** 자산 추이 기록 한 줄 { d, v, c, kr?, us?, o?, fx?, est?, px? } */

@@ -13,8 +13,8 @@ const qtyText = (n) => n.toLocaleString('ko-KR', { maximumFractionDigits: 4 });
 const priceOf = (kind, n) => (kind === 'us' ? `$${dollars(n)}` : `${wonPrecise(n)}원`);
 const neg = (n) => (Math.round(n) ? `${minus}${won(n)}원` : '0원');
 
-/** 펼친 칸 위의 [추가 매수 | 매도 기록 | 고치기] */
-export const DETAIL_MODES = [['buy', '추가 매수'], ['sell', '매도 기록'], ['edit', '고치기']];   // 고치기 = 평단·수량·환율 (기록 없이)
+/** 펼친 칸 위의 [추가 매수 | 매도 기록 | 분할·병합 | 고치기] */
+export const DETAIL_MODES = [['buy', '추가 매수'], ['sell', '매도 기록'], ['split', '분할·병합'], ['edit', '고치기']];   // 고치기 = 평단·수량·환율 (기록 없이)
 export function detailTabsHtml(mode) {
     return `
         <div class="segmented small pf-mode" role="tablist" aria-label="할 일">
@@ -57,7 +57,7 @@ function priceField(h, label, v, { fx, cur = {}, side }) {
  * @param {{ qty, avg, buyFx } | null} after - trade.afterBuy 결과 (칸이 덜 찼으면 null)
  * @param {{ error: string, fx: number }} opt
  */
-export function buyFormHtml(h, v, after, { error, fx, cur }) {
+export function buyFormHtml(h, v, after, { error, fx, cur, note = '' }) {
     const us = h.kind === 'us';
     const oldFx = h.buyFx > 0 ? h.buyFx : fx;
     return `
@@ -76,6 +76,7 @@ export function buyFormHtml(h, v, after, { error, fx, cur }) {
                     <li><span>수량</span><span>${qtyText(h.qty)}주 → <b>${qtyText(after.qty)}주</b></span></li>
                     ${us ? `<li><span>매수 환율 (가중평균)</span><span>${wonPrecise(oldFx)}원 → <b>${wonPrecise(after.buyFx)}원</b></span></li>` : ''}
                 </ul>` : ''}
+            ${note ? `<p class="hint">${note}</p>` : ''}
             ${error ? `<p class="pf-error" role="alert">${error}</p>` : ''}
             <button type="button" class="save-btn" data-trade-save="buy">추가 매수 저장</button>
         </div>`;
@@ -85,7 +86,7 @@ export function buyFormHtml(h, v, after, { error, fx, cur }) {
  * 매도 기록 칸 + 미리 보기
  * @param {object|null} res - trade.sellResult 결과 (칸이 덜 찼으면 null)
  */
-export function sellFormHtml(h, v, res, { error, fx, cur }) {
+export function sellFormHtml(h, v, res, { error, fx, cur, note = '' }) {
     const us = h.kind === 'us';
     return `
         <div class="pf-trade" data-trade-form="sell">
@@ -105,12 +106,75 @@ export function sellFormHtml(h, v, res, { error, fx, cur }) {
                     ${res.tax ? `<li class="sub"><span>${res.line.etfTax ? '거래세·과세 ETF 세금' : '거래세'}</span><span>${neg(res.tax)}</span></li>` : ''}
                     <li><span>남는 수량</span><span>${res.rest > 0 ? `${qtyText(res.rest)}주 (평단 그대로)` : '<b>0주 → 보유 종목에서 빠져요</b>'}</span></li>
                 </ul>` : ''}
+            ${note ? `<p class="hint">${note}</p>` : ''}
             ${error ? `<p class="pf-error" role="alert">${error}</p>` : ''}
             <button type="button" class="save-btn" data-trade-save="sell">매도 기록 저장</button>
         </div>`;
 }
 
+/** 분할·병합 이름과 비율: '분할 1주 → 10주' */
+export const splitName = (t) => (t.to >= t.from ? '분할' : '병합');
+const ratioText = (t) => `${qtyText(t.from)}주 → ${qtyText(t.to)}주`;
+
+/**
+ * 액면분할·병합 칸 + 미리 보기
+ * @param {object} h - 보유 종목
+ * @param {object} v - 칸 글자 { date, splitFrom, splitTo, splitQty, splitAvg } (splitQty·splitAvg는 계산값과 다를 때만 넣어요)
+ * @param {object|null} res - trade.splitResult 결과 (칸이 덜 찼으면 null)
+ * @param {{ qty: number, avg: number } | null} after - 저장할 수량·평단 (직접 넣은 값이 있으면 그 값)
+ */
+export function splitFormHtml(h, v, res, after, { error }) {
+    const us = h.kind === 'us';
+    const notes = {
+        done: '분할 뒤에 [고치기]로 이미 바꾼 것 같아요. 수량·평단은 그대로 두고, 과거 자산 추이만 바로잡아요.',
+        unsure: '이 날짜 뒤의 매매 기록으로는 분할 전 수량을 확실히 알 수 없어요. 증권사 화면의 수량·평단과 다르면 아래 칸에 넣어 주세요.',
+        rest: '1주가 안 되는 수량은 뺐어요. 증권사 화면의 수량과 다르면 아래 칸에 넣어 주세요.',
+    };
+    return `
+        <div class="pf-trade" data-trade-form="split">
+            ${field('date', '분할·병합된 날 (바뀐 가격으로 거래를 시작한 날)', v.date, { type: 'date' })}
+            <div class="grid-2">
+                ${field('splitFrom', '전', v.splitFrom, { unit: '주', placeholder: '1' })}
+                ${field('splitTo', '후', v.splitTo, { unit: '주', placeholder: '10' })}
+            </div>
+            ${res ? `
+                <ul class="rows rows-tight pf-preview">
+                    <li><span>수량</span><span>${qtyText(h.qty)}주 → <b>${qtyText(after.qty)}주</b></span></li>
+                    <li><span>평단</span><span>${priceOf(h.kind, h.avg)} → <b>${priceOf(h.kind, after.avg)}</b></span></li>
+                    <li class="sub"><span>매입금액</span><span>${priceOf(h.kind, h.avg * h.qty)} → ${priceOf(h.kind, after.avg * after.qty)}</span></li>
+                </ul>
+                ${res.note ? `<p class="hint">${notes[res.note]}</p>` : ''}
+                <div class="grid-2">
+                    ${field('splitQty', '수량 (다를 때만)', v.splitQty, { unit: '주', int: !us, placeholder: qtyText(res.qty) })}
+                    ${field('splitAvg', '평단 (다를 때만)', v.splitAvg, { unit: us ? '' : '원', prefix: us ? '$' : '', placeholder: us ? dollars(res.avg) : wonPrecise(res.avg) })}
+                </div>` : '<p class="hint">예: 10대 1 분할은 전 1주 · 후 10주, 5주를 1주로 합치면 전 5주 · 후 1주예요.</p>'}
+            ${error ? `<p class="pf-error" role="alert">${error}</p>` : ''}
+            <button type="button" class="save-btn" data-trade-save="split">분할·병합 저장</button>
+        </div>`;
+}
+
 /* ---------- 매매 기록 · 실현 손익 카드 ---------- */
+
+/**
+ * 과거 매수일로 담았는데 환율이 담은 날 값으로 적힌 것 같은 기록 (예전 버전의 캡처 글자로 담기)
+ * @param {{ list: Array, rates: Map<string, number> | null, busy: boolean, error: string }} fix
+ */
+function fxFixHtml(fix) {
+    if (!fix?.list.length) return '';
+    const head = `과거 매수일로 담은 미국 종목 ${fix.list.length}개의 매수 환율이 산 날이 아니라 담은 날 값일 수 있어요.`;
+    if (!fix.rates) {
+        return `<div class="pf-fxfix"><p>${head}</p>${fix.error ? `<p class="pf-error">${escapeHtml(fix.error)}</p>` : ''}
+            <button type="button" class="mini-btn" data-fxfix-load data-needs-net ${fix.busy ? 'disabled' : ''}>${fix.busy ? '환율 받는 중…' : '산 날 환율과 비교'}</button></div>`;
+    }
+    return `
+        <div class="pf-fxfix">
+            <p>${head} 원화 평단 화면으로 담은 종목은 달러 평단도 달라질 수 있으니 그대로 두고 [고치기]로 맞춰 주세요.</p>
+            <ul>${fix.list.map(t => `
+                <li>${escapeHtml(t.date.slice(2).replace(/-/g, '.'))} ${escapeHtml(t.name)}: ${wonPrecise(t.fx)}원 → <b>${fix.rates.has(t.date) ? `${wonPrecise(fix.rates.get(t.date))}원` : '못 받음'}</b>
+                    <div>${fix.rates.has(t.date) ? `<button type="button" class="mini-btn" data-fxfix-ok="${escapeHtml(t.id)}">산 날 환율로 고치기</button>` : ''}
+                    <button type="button" class="mini-btn" data-fxfix-keep="${escapeHtml(t.id)}">그대로 두기</button></div></li>`).join('')}</ul>
+        </div>`;
+}
 
 /**
  * @param {Array} trades - 보여줄 기록 (이미 걸러서 최근 것부터)
@@ -128,6 +192,7 @@ export function logHtml(trades, st) {
                     ${st.years.map(y => yearBtn(y, y === thisYear ? '올해' : `${y}년`)).join('')}${yearBtn('all', '전체')}
                 </div>
             </div>
+            ${fxFixHtml(st.fxFix)}
             <ul class="rows rows-tight pf-realized-sum">
                 <li><span>${st.year === 'all' ? '전체' : st.year === thisYear ? '올해' : `${st.year}년`} 실현 손익 · 국내 <small>(세후)</small></span>
                     <span class="tone-${tone(st.sum.kr)}">${signedKrw(st.sum.kr)}</span></li>
@@ -146,7 +211,7 @@ export function logHtml(trades, st) {
                 </label>` : ''}
             ${trades.length ? `<ul class="pf-log-list">${trades.map(tradeHtml).join('')}</ul>`
                 : '<p class="mk-msg">기록이 없어요. 담기·추가 매수·매도 기록을 하면 여기에 쌓여요.</p>'}
-            <p class="pf-foot-note">기록을 지워도 보유 수량·평단은 그대로예요 (기록만 지워요). [고치기]로 바꾼 평단·수량은 "고침"으로 남아요 (실현 손익에는 안 들어가요).</p>
+            <p class="pf-foot-note">기록을 지워도 보유 수량·평단은 그대로예요 (기록만 지워요). [고치기]로 바꾼 평단·수량은 "고침"으로 남아요 (실현 손익에는 안 들어가요). 분할·병합 기록은 과거 자산 추이 계산에 써요.</p>
         </section>`;
 }
 
@@ -168,16 +233,18 @@ function editText(t) {
 
 function tradeHtml(t) {
     const buy = t.side === 'buy';
-    if (t.side === 'edit') {
+    if (t.side === 'edit' || t.side === 'split') {
+        const split = t.side === 'split';
+        const name = split ? splitName(t) : '고침';
         return `
         <li>
             <div class="pf-log-main">
                 <span class="pf-log-date">${escapeHtml(t.date?.slice(2).replace(/-/g, '.') ?? '')}</span>
-                <span class="pf-log-side is-edit">고침</span>
+                <span class="pf-log-side is-${t.side}">${name}</span>
                 <span class="pf-log-name">${kindTag(t.kind)}${escapeHtml(t.name)}</span>
-                <button type="button" class="pf-log-del" data-trade-del="${escapeHtml(t.id)}" aria-label="${escapeHtml(t.name)} 고침 기록 지우기">✕</button>
+                <button type="button" class="pf-log-del" data-trade-del="${escapeHtml(t.id)}" aria-label="${escapeHtml(t.name)} ${name} 기록 지우기">✕</button>
             </div>
-            <div class="pf-log-sub"><span>${editText(t)}</span></div>
+            <div class="pf-log-sub"><span>${split ? `${ratioText(t)} · ` : ''}${editText(t)}</span></div>
         </li>`;
     }
     return `
@@ -214,13 +281,16 @@ function keepHtml(keep, hasData) {
     return '';
 }
 
-export function backupHtml({ holdings, assets = 0, trades, keep = 'unknown' }) {
+export function backupHtml({ holdings, assets = 0, trades, keep = 'unknown', broken = false }) {
     const has = holdings || assets || trades;
     return `
         <section class="card pf-backup">
             ${foldTitle('backup', '백업 · 옮기기')}
             <p class="pf-sell-lead">보유 종목 ${holdings}개·${assets ? `주식 외 자산 ${assets}개·` : ''}매매 기록 ${trades}개·자산 추이·비중 맞추기 목표·설정(수수료·세율)을 옮길 수 있어요. 휴대폰 ↔ PC처럼 다른 기기·브라우저로 옮길 때 써요.</p>
             ${keepHtml(keep, has)}
+            ${broken ? `<p class="pf-keep"><b>읽지 못한 원본을 따로 보관하고 있어요</b><span>필요 없으면 지워 주세요.</span>
+                <button type="button" class="mini-btn" data-recover-download>내려받기</button>
+                <button type="button" class="mini-btn" data-broken-clear>지우기</button></p>` : ''}
             <h3 class="pf-backup-sub">파일로</h3>
             <div class="pf-form-btns pf-backup-btns">
                 <button type="button" class="ghost-btn" data-backup-load>파일 불러오기</button>
